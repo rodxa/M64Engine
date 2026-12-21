@@ -1,0 +1,13 @@
+WinMIPS64 is included under the Apache License, Version 2.0.
+Copyright (c) Mike Scott.
+
+Upstream source: https://github.com/mcarrickscott/WinMIPS64
+Bundled build source revision: 515d3469136fa57aac6b0742edb1bc3623a3d18c
+
+M64Engine modifications to WinEVE.cpp and WinEVEDoc.cpp: explicitly load the
+supplied assembly source, run the simulator without displaying its native
+window, publish terminal text to the Flutter app, and implement bounded string
+output. IOView.cpp exposes input handling for the Flutter terminal.
+
+The full license is in LICENSE.txt. The corresponding source is in
+third_party/WinMIPS64.

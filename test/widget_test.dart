@@ -99,6 +99,20 @@ void main() {
     expect(highlighted, isNot(contains('<span class="hljs-label">Text:')));
   });
 
+  test('highlights opening and closing parentheses', () {
+    final highlighter = Highlight()
+      ..registerLanguage('m64', createM64LanguageMode());
+    final result = highlighter.highlight(code: 'ld r1,0(r2)', language: 'm64');
+    final highlighted = result.toHtml();
+
+    expect(
+      RegExp('<span class="hljs-parentesis">').allMatches(highlighted).length,
+      2,
+    );
+    expect(highlighted, contains('<span class="hljs-parentesis">(</span>'));
+    expect(highlighted, contains('<span class="hljs-parentesis">)</span>'));
+  });
+
   testWidgets('shows an empty editor and blank canvas', (tester) async {
     tester.view.physicalSize = const Size(1100, 760);
     tester.view.devicePixelRatio = 1;
@@ -108,12 +122,51 @@ void main() {
 
     expect(find.text('M64Engine'), findsOneWidget);
     expect(find.text('Code'), findsOneWidget);
-    expect(find.text('Canvas'), findsOneWidget);
+    expect(find.byKey(const ValueKey('canvasTab')), findsOneWidget);
+    expect(find.byKey(const ValueKey('terminalTab')), findsOneWidget);
+    expect(find.text('Terminal'), findsOneWidget);
+    expect(find.byKey(const ValueKey('runProgramButton')), findsOneWidget);
+    expect(find.text('Compile'), findsNothing);
 
     final editor = tester.widget<CodeEditor>(find.byType(CodeEditor));
     expect(editor.controller?.text, isEmpty);
     expect(editor.style?.codeTheme?.languages, contains('m64'));
     expect(find.text('Run'), findsNothing);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('switches the right panel between canvas and terminal', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1100, 760);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(const M64EngineApp());
+
+    await tester.tap(find.byKey(const ValueKey('terminalTab')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('runProgramButton')), findsOneWidget);
+    expect(find.byKey(const ValueKey('runButton')), findsNothing);
+    expect(find.text('Run your program to start WinMIPS64.'), findsOneWidget);
+    expect(find.byKey(const ValueKey('terminalInput')), findsOneWidget);
+    expect(
+      tester
+          .widget<TextField>(find.byKey(const ValueKey('terminalInput')))
+          .enabled,
+      isFalse,
+    );
+
+    await tester.tap(find.byKey(const ValueKey('canvasTab')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('runButton')), findsNothing);
+    expect(find.byKey(const ValueKey('canvasTab')), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('runProgramButton')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('terminalInput')), findsOneWidget);
+    expect(find.text('WinMIPS64 I/O'), findsNothing);
 
     await tester.pumpWidget(const SizedBox.shrink());
   });
@@ -127,7 +180,7 @@ void main() {
     await tester.pumpWidget(const M64EngineApp());
 
     expect(find.text('Code'), findsOneWidget);
-    expect(find.text('Canvas'), findsOneWidget);
+    expect(find.byKey(const ValueKey('canvasTab')), findsOneWidget);
     expect(tester.takeException(), isNull);
 
     await tester.pumpWidget(const SizedBox.shrink());

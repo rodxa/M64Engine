@@ -3,6 +3,7 @@ import 'package:re_editor/re_editor.dart';
 import 'package:re_highlight/re_highlight.dart';
 
 const m64HighlightStyles = <String, TextStyle>{
+  'parentesis': TextStyle(color: Color(0xFFFCFF5B)),
   'string': TextStyle(color: Color(0xFFFFB86C)),
   'label': TextStyle(color: Color(0xFF80CBC4)),
   'directives': TextStyle(color: Color(0xFF6A4FFF)),
@@ -166,6 +167,7 @@ Mode createM64LanguageMode() {
       ],
     },
     contains: [
+      Mode(scope: 'parentesis', match: r'[()]', relevance: 0),
       Mode(scope: 'label', match: r'\b[A-Za-z_]\w*:'),
       Mode(scope: 'string', begin: '"', end: '"', contains: [BACKSLASH_ESCAPE]),
     ],

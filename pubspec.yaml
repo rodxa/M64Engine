@@ -59,6 +59,14 @@ flutter:
   # the material Icons class.
   uses-material-design: true
 
+  assets:
+    - assets/edumips64/edumips64-1.4.0.jar
+    - assets/edumips64/LICENSE.txt
+    - assets/edumips64/NOTICE.txt
+    - assets/winmips64/WinMIPS64.exe
+    - assets/winmips64/LICENSE.txt
+    - assets/winmips64/NOTICE.txt
+
   # To add assets to your application, add an assets section, like this:
   # assets:
   #   - images/a_dot_burr.jpeg
