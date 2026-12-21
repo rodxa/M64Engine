@@ -33,6 +33,12 @@ migrate_working_dir/
 /build/
 /coverage/
 
+# WinMIPS64 build outputs
+/third_party/WinMIPS64/Release/
+/third_party/WinMIPS64/Debug/
+/third_party/WinMIPS64/WinEVE/
+/third_party/WinMIPS64/x64/
+
 # Symbolication related
 app.*.symbols
 
