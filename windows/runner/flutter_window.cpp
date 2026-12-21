@@ -37,6 +37,13 @@ std::wstring Utf8ToWide(const std::string& value) {
   return wide_value;
 }
 
+void DiscardTerminalUpdates(HWND window) {
+  MSG message{};
+  while (PeekMessageW(&message, window, kWinMips64TerminalUpdateMessage,
+                      kWinMips64TerminalUpdateMessage, PM_REMOVE)) {
+  }
+}
+
 }  // namespace
 
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
@@ -86,9 +93,12 @@ bool FlutterWindow::OnCreate() {
             return;
           }
 
+          winmips64_host_->Stop();
+          DiscardTerminalUpdates(GetHandle());
           std::string error;
           if (!winmips64_host_->Start(Utf8ToWide(executable),
-                                      Utf8ToWide(source), &error)) {
+                                      Utf8ToWide(source), GetHandle(),
+                                      &error)) {
             result->Error("winmips64_start_failed", error);
             return;
           }
@@ -118,6 +128,7 @@ bool FlutterWindow::OnCreate() {
 
         if (call.method_name() == "stop") {
           winmips64_host_->Stop();
+          DiscardTerminalUpdates(GetHandle());
           result->Success(flutter::EncodableValue(true));
           return;
         }
@@ -138,8 +149,9 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
-  winmips64_channel_.reset();
   winmips64_host_.reset();
+  DiscardTerminalUpdates(GetHandle());
+  winmips64_channel_.reset();
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
   }
@@ -151,6 +163,17 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  if (message == kWinMips64TerminalUpdateMessage) {
+    if (winmips64_host_ && winmips64_channel_) {
+      const std::string terminal_update =
+          winmips64_host_->TakeTerminalUpdate();
+      winmips64_channel_->InvokeMethod(
+          "terminalUpdate",
+          std::make_unique<flutter::EncodableValue>(terminal_update));
+    }
+    return 0;
+  }
+
   // Give Flutter, including plugins, an opportunity to handle window messages.
   if (flutter_controller_) {
     std::optional<LRESULT> result =

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart' show FlutterError;
@@ -9,6 +10,10 @@ const _executableAsset = 'assets/winmips64/WinMIPS64.exe';
 const _winMipsChannel = MethodChannel('m64_engine/winmips64');
 
 Directory? _workingDirectory;
+final StreamController<String> _terminalUpdates =
+    StreamController<String>.broadcast(sync: true);
+
+Stream<String> winMips64TerminalUpdates() => _terminalUpdates.stream;
 
 Future<CompilationResult> startWinMips64(String source) async {
   if (!Platform.isWindows) {
@@ -49,9 +54,21 @@ Future<CompilationResult> startWinMips64(String source) async {
     );
     final sourceFile = File('${workingDirectory.path}\\program.s');
     await sourceFile.writeAsString(source, flush: true);
-    await File(
-      '${workingDirectory.path}\\terminal.txt',
-    ).writeAsString('', flush: true);
+    _winMipsChannel.setMethodCallHandler((call) async {
+      if (call.method != 'terminalUpdate') {
+        throw MissingPluginException(
+          'Unknown WinMIPS64 callback: ${call.method}',
+        );
+      }
+      final output = call.arguments;
+      if (output is! String) {
+        throw PlatformException(
+          code: 'invalid_terminal_update',
+          message: 'WinMIPS64 sent an invalid terminal snapshot.',
+        );
+      }
+      _terminalUpdates.add(output);
+    });
 
     await _winMipsChannel.invokeMethod<void>('start', {
       'executablePath': executable.path,
@@ -87,33 +104,6 @@ Future<CompilationResult> startWinMips64(String source) async {
       success: false,
       output:
           'Could not load the bundled WinMIPS64 simulator: ${error.message}',
-    );
-  }
-}
-
-Future<CompilationResult> readWinMips64Terminal() async {
-  if (!Platform.isWindows) {
-    return const CompilationResult(
-      success: false,
-      output: 'WinMIPS64 is only available in the Windows desktop app.',
-    );
-  }
-  final workingDirectory = _workingDirectory;
-  if (workingDirectory == null) {
-    return const CompilationResult(
-      success: false,
-      output: 'WinMIPS64 is not running.',
-    );
-  }
-  try {
-    final output = await File(
-      '${workingDirectory.path}\\terminal.txt',
-    ).readAsString();
-    return CompilationResult(success: true, output: output);
-  } on FileSystemException catch (error) {
-    return CompilationResult(
-      success: false,
-      output: 'Could not read the WinMIPS64 terminal: ${error.message}',
     );
   }
 }

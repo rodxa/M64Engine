@@ -627,6 +627,8 @@ void CWinEVEDoc::AppendTerminalError(const CString& message)
 
 void CWinEVEDoc::PublishTerminal()
 {
+	if (cpu.Terminal == published_terminal) return;
+
 	std::wstring wide_text;
 #ifdef _UNICODE
 	wide_text.assign(cpu.Terminal.GetString(), cpu.Terminal.GetLength());
@@ -669,31 +671,54 @@ void CWinEVEDoc::PublishTerminal()
 		return;
 	}
 
-	const CString output_path = (CString)AppDir + _T("\\terminal.txt");
-	const CString temporary_path = output_path + _T(".tmp");
-	HANDLE file = CreateFile(temporary_path, GENERIC_WRITE, FILE_SHARE_READ,
-							 NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-	if (file == INVALID_HANDLE_VALUE)
+	const char* separator = strrchr(AppDir, '\\');
+	const char* session_name = separator == NULL ? AppDir : separator + 1;
+	const std::string pipe_name =
+		"\\\\.\\pipe\\M64Engine." + std::string(session_name);
+	HANDLE pipe = INVALID_HANDLE_VALUE;
+	for (int attempt = 0; attempt < 20; ++attempt)
 	{
-		OutputDebugString(_T("Could not open WinMIPS64 terminal output file."));
+		pipe = CreateFileA(pipe_name.c_str(), GENERIC_WRITE, 0, NULL,
+						   OPEN_EXISTING, 0, NULL);
+		if (pipe != INVALID_HANDLE_VALUE) break;
+		if (GetLastError() == ERROR_PIPE_BUSY)
+			WaitNamedPipeA(pipe_name.c_str(), 100);
+		else
+			Sleep(10);
+	}
+	if (pipe == INVALID_HANDLE_VALUE)
+	{
+		OutputDebugString(_T("Could not connect to the M64Engine terminal."));
 		return;
 	}
 
-	DWORD bytes_written = 0;
-	const BOOL write_succeeded =
-		utf8.empty() ||
-		(utf8.size() <= MAXDWORD &&
-		 WriteFile(file, utf8.data(), static_cast<DWORD>(utf8.size()),
-				   &bytes_written, NULL) &&
-		 bytes_written == utf8.size());
-	const BOOL flush_succeeded = write_succeeded && FlushFileBuffers(file);
-	CloseHandle(file);
-	if (!flush_succeeded ||
-		!MoveFileEx(temporary_path, output_path, MOVEFILE_REPLACE_EXISTING))
+	if (utf8.size() > MAXDWORD)
 	{
-		DeleteFile(temporary_path);
-		OutputDebugString(_T("Could not publish WinMIPS64 terminal output."));
+		CloseHandle(pipe);
+		OutputDebugString(_T("WinMIPS64 terminal output is too large."));
+		return;
 	}
+
+	const DWORD snapshot_size = static_cast<DWORD>(utf8.size());
+	DWORD bytes_written = 0;
+	BOOL write_succeeded =
+		WriteFile(pipe, &snapshot_size, sizeof(snapshot_size), &bytes_written,
+				  NULL) &&
+		bytes_written == sizeof(snapshot_size);
+	if (write_succeeded && snapshot_size > 0)
+	{
+		write_succeeded =
+			WriteFile(pipe, utf8.data(), snapshot_size, &bytes_written, NULL) &&
+			bytes_written == snapshot_size;
+	}
+	CloseHandle(pipe);
+	if (!write_succeeded)
+	{
+		OutputDebugString(_T("Could not publish WinMIPS64 terminal output."));
+		return;
+	}
+
+	published_terminal = cpu.Terminal;
 }
 
 int CWinEVEDoc::update_io(processor *cpu)

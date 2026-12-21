@@ -108,6 +108,7 @@ public:
 	int openfile(CString);
 	void AppendTerminalError(const CString& message);
 	void PublishTerminal();
+	CString published_terminal;
 
 protected:
 	BOOL getcodesym(char *&,WORD32 *);

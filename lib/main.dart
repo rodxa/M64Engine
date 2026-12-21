@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:re_editor/re_editor.dart';
 
 import 'compile_result.dart';
@@ -48,13 +49,13 @@ class EditorScreen extends StatefulWidget {
 class _EditorScreenState extends State<EditorScreen> {
   late final CodeLineEditingController _controller;
   final ScrollController _terminalScrollController = ScrollController();
-  final TextEditingController _terminalInputController =
-      TextEditingController();
-  Timer? _terminalPoller;
+  final FocusNode _terminalFocusNode = FocusNode();
+  Future<void> _terminalInputQueue = Future<void>.value();
+  StreamSubscription<String>? _terminalOutputSubscription;
   bool _isRunning = false;
   bool _isStarting = false;
   bool _isStopping = false;
-  bool _isPollingTerminal = false;
+  bool _hasTerminalUpdate = false;
   bool _showTerminal = false;
   String _terminalOutput = 'Run your program to start WinMIPS64.';
   String? _terminalError;
@@ -67,12 +68,12 @@ class _EditorScreenState extends State<EditorScreen> {
 
   @override
   void dispose() {
-    _terminalPoller?.cancel();
+    unawaited(_terminalOutputSubscription?.cancel() ?? Future<void>.value());
     if (_isRunning || _isStarting) {
       unawaited(simulator.stopWinMips64());
     }
     _terminalScrollController.dispose();
-    _terminalInputController.dispose();
+    _terminalFocusNode.dispose();
     _controller.dispose();
     super.dispose();
   }
@@ -85,6 +86,11 @@ class _EditorScreenState extends State<EditorScreen> {
       _terminalOutput = 'Starting WinMIPS64...';
       _terminalError = null;
     });
+    await _terminalOutputSubscription?.cancel();
+    _hasTerminalUpdate = false;
+    _terminalOutputSubscription = simulator.winMips64TerminalUpdates().listen(
+      _handleTerminalOutput,
+    );
     final CompilationResult result = await simulator.startWinMips64(
       _controller.text,
     );
@@ -95,15 +101,15 @@ class _EditorScreenState extends State<EditorScreen> {
     setState(() {
       _isStarting = false;
       _isRunning = result.success;
-      _terminalOutput = result.success ? '' : result.output;
+      _terminalOutput = result.success
+          ? (_hasTerminalUpdate ? _terminalOutput : '')
+          : result.output;
     });
     if (result.success) {
-      _terminalPoller?.cancel();
-      _terminalPoller = Timer.periodic(
-        const Duration(milliseconds: 100),
-        (_) => unawaited(_pollTerminalOutput()),
-      );
-      unawaited(_pollTerminalOutput());
+      _terminalFocusNode.requestFocus();
+    } else {
+      await _terminalOutputSubscription?.cancel();
+      _terminalOutputSubscription = null;
     }
   }
 
@@ -111,8 +117,11 @@ class _EditorScreenState extends State<EditorScreen> {
     if (!_isRunning || _isStopping) return;
     setState(() => _isStopping = true);
     final CompilationResult result = await simulator.stopWinMips64();
+    if (result.success) {
+      await _terminalOutputSubscription?.cancel();
+      _terminalOutputSubscription = null;
+    }
     if (!mounted) return;
-    if (result.success) _terminalPoller?.cancel();
     setState(() {
       _isStopping = false;
       _isRunning = !result.success;
@@ -120,41 +129,52 @@ class _EditorScreenState extends State<EditorScreen> {
     });
   }
 
-  Future<void> _pollTerminalOutput() async {
-    if (!_isRunning || _isStopping || _isPollingTerminal) return;
-    _isPollingTerminal = true;
-    try {
-      final result = await simulator.readWinMips64Terminal();
-      if (!mounted || _isStopping) return;
-      if (!result.success) {
-        _terminalPoller?.cancel();
-        setState(() => _terminalError = result.output);
-        return;
+  void _handleTerminalOutput(String output) {
+    if (!mounted || (!_isStarting && !_isRunning) || _isStopping) return;
+    _hasTerminalUpdate = true;
+    if (output == _terminalOutput) return;
+    setState(() => _terminalOutput = output);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_terminalScrollController.hasClients) {
+        _terminalScrollController.jumpTo(
+          _terminalScrollController.position.maxScrollExtent,
+        );
       }
-      if (result.output == _terminalOutput) return;
-      setState(() => _terminalOutput = result.output);
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (_terminalScrollController.hasClients) {
-          _terminalScrollController.jumpTo(
-            _terminalScrollController.position.maxScrollExtent,
-          );
-        }
-      });
-    } finally {
-      _isPollingTerminal = false;
-    }
+    });
   }
 
-  Future<void> _submitTerminalInput(String input) async {
-    if (!_isRunning || _isStopping) return;
-    final result = await simulator.sendWinMips64Input(input);
-    if (!mounted) return;
-    if (result.success) {
-      _terminalInputController.clear();
-      setState(() => _terminalError = null);
-    } else {
-      setState(() => _terminalError = result.output);
+  void _handleTerminalKeyEvent(KeyEvent event) {
+    if (!_isRunning ||
+        _isStopping ||
+        (event is! KeyDownEvent && event is! KeyRepeatEvent)) {
+      return;
     }
+
+    final key = event.logicalKey;
+    final String? input;
+    if (key == LogicalKeyboardKey.backspace) {
+      input = '\b';
+    } else if (key == LogicalKeyboardKey.enter ||
+        key == LogicalKeyboardKey.numpadEnter) {
+      input = '\r';
+    } else {
+      final character = event.character;
+      input =
+          character != null &&
+              character.isNotEmpty &&
+              character.runes.every((rune) => rune >= 0x20)
+          ? character
+          : null;
+    }
+
+    final inputCharacter = input;
+    if (inputCharacter == null) return;
+    _terminalInputQueue = _terminalInputQueue.then((_) async {
+      if (!mounted || !_isRunning || _isStopping) return;
+      final result = await simulator.sendWinMips64Input(inputCharacter);
+      if (!mounted) return;
+      setState(() => _terminalError = result.success ? null : result.output);
+    });
   }
 
   @override
@@ -215,9 +235,9 @@ class _EditorScreenState extends State<EditorScreen> {
                     output: _terminalOutput,
                     error: _terminalError,
                     inputEnabled: _isRunning && !_isStopping,
-                    inputController: _terminalInputController,
+                    focusNode: _terminalFocusNode,
                     scrollController: _terminalScrollController,
-                    onSubmitted: _submitTerminalInput,
+                    onKeyEvent: _handleTerminalKeyEvent,
                   )
                 : const _CanvasPane(),
           );
@@ -384,115 +404,117 @@ class _TerminalPane extends StatelessWidget {
     required this.output,
     required this.error,
     required this.inputEnabled,
-    required this.inputController,
+    required this.focusNode,
     required this.scrollController,
-    required this.onSubmitted,
+    required this.onKeyEvent,
   });
 
   final String output;
   final String? error;
   final bool inputEnabled;
-  final TextEditingController inputController;
+  final FocusNode focusNode;
   final ScrollController scrollController;
-  final ValueChanged<String> onSubmitted;
+  final ValueChanged<KeyEvent> onKeyEvent;
 
   @override
   Widget build(BuildContext context) {
     return ColoredBox(
       color: const Color(0xFF181818),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            child: const Text(
-              'Terminal',
-              style: TextStyle(color: _muted, fontSize: 12),
-            ),
-          ),
-          const Divider(height: 1, color: _border),
-          Expanded(
-            child: ColoredBox(
-              color: const Color(0xFF181818),
-              child: Column(
-                children: [
-                  Expanded(
-                    child: SingleChildScrollView(
-                      controller: scrollController,
-                      padding: const EdgeInsets.all(12),
-                      child: Align(
-                        alignment: Alignment.topLeft,
-                        child: SelectableText(
-                          output,
-                          style: const TextStyle(
-                            color: _text,
-                            fontFamily: 'Consolas',
-                            fontFamilyFallback: ['monospace'],
-                            fontSize: 13,
-                            height: 1.5,
+      child: Listener(
+        onPointerDown: (_) {
+          if (inputEnabled) focusNode.requestFocus();
+        },
+        child: KeyboardListener(
+          key: const ValueKey('terminalKeyboardListener'),
+          focusNode: focusNode,
+          onKeyEvent: onKeyEvent,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 8,
+                ),
+                child: const Text(
+                  'Terminal',
+                  style: TextStyle(color: _muted, fontSize: 12),
+                ),
+              ),
+              const Divider(height: 1, color: _border),
+              Expanded(
+                child: ColoredBox(
+                  color: const Color(0xFF181818),
+                  child: Column(
+                    children: [
+                      Expanded(
+                        child: SingleChildScrollView(
+                          controller: scrollController,
+                          padding: const EdgeInsets.all(12),
+                          child: Align(
+                            alignment: Alignment.topLeft,
+                            child: SelectableText(
+                              output,
+                              style: const TextStyle(
+                                color: _text,
+                                fontFamily: 'Consolas',
+                                fontFamilyFallback: ['monospace'],
+                                fontSize: 13,
+                                height: 1.5,
+                              ),
+                            ),
                           ),
                         ),
                       ),
-                    ),
+                      if (error != null)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: Text(
+                              error!,
+                              style: const TextStyle(color: Colors.redAccent),
+                            ),
+                          ),
+                        ),
+                      const Divider(height: 1, color: _border),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 12,
+                        ),
+                        child: Row(
+                          children: [
+                            const Text(
+                              '> ',
+                              style: TextStyle(
+                                color: _muted,
+                                fontFamily: 'Consolas',
+                              ),
+                            ),
+                            Expanded(
+                              child: Text(
+                                inputEnabled
+                                    ? 'Type to enter input; press Enter for line input'
+                                    : 'Run a program to enter input',
+                                style: const TextStyle(
+                                  color: _muted,
+                                  fontFamily: 'Consolas',
+                                  fontFamilyFallback: ['monospace'],
+                                  fontSize: 13,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                   ),
-                  if (error != null)
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-                      child: Align(
-                        alignment: Alignment.centerLeft,
-                        child: Text(
-                          error!,
-                          style: const TextStyle(color: Colors.redAccent),
-                        ),
-                      ),
-                    ),
-                  const Divider(height: 1, color: _border),
-                  Padding(
-                    padding: const EdgeInsets.all(8),
-                    child: TextField(
-                      key: const ValueKey('terminalInput'),
-                      controller: inputController,
-                      enabled: inputEnabled,
-                      onSubmitted: onSubmitted,
-                      style: const TextStyle(
-                        color: _text,
-                        fontFamily: 'Consolas',
-                        fontFamilyFallback: ['monospace'],
-                        fontSize: 13,
-                      ),
-                      decoration: InputDecoration(
-                        prefixText: '> ',
-                        prefixStyle: const TextStyle(
-                          color: _muted,
-                          fontFamily: 'Consolas',
-                        ),
-                        hintText: inputEnabled
-                            ? 'Type input and press Enter'
-                            : 'Run a program to enter input',
-                        hintStyle: const TextStyle(color: _muted),
-                        isDense: true,
-                        filled: true,
-                        fillColor: _background,
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(4),
-                          borderSide: const BorderSide(color: _border),
-                        ),
-                        enabledBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(4),
-                          borderSide: const BorderSide(color: _border),
-                        ),
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 10,
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
+                ),
               ),
-            ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }

@@ -150,13 +150,12 @@ void main() {
     expect(find.byKey(const ValueKey('runProgramButton')), findsOneWidget);
     expect(find.byKey(const ValueKey('runButton')), findsNothing);
     expect(find.text('Run your program to start WinMIPS64.'), findsOneWidget);
-    expect(find.byKey(const ValueKey('terminalInput')), findsOneWidget);
     expect(
-      tester
-          .widget<TextField>(find.byKey(const ValueKey('terminalInput')))
-          .enabled,
-      isFalse,
+      find.byKey(const ValueKey('terminalKeyboardListener')),
+      findsOneWidget,
     );
+    expect(find.byType(TextField), findsNothing);
+    expect(find.text('Run a program to enter input'), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('canvasTab')));
     await tester.pumpAndSettle();
@@ -165,7 +164,10 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('runProgramButton')));
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('terminalInput')), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('terminalKeyboardListener')),
+      findsOneWidget,
+    );
     expect(find.text('WinMIPS64 I/O'), findsNothing);
 
     await tester.pumpWidget(const SizedBox.shrink());

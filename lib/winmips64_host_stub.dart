@@ -7,12 +7,7 @@ Future<CompilationResult> startWinMips64(String source) async {
   );
 }
 
-Future<CompilationResult> readWinMips64Terminal() async {
-  return const CompilationResult(
-    success: false,
-    output: 'WinMIPS64 is only available in the Windows desktop app.',
-  );
-}
+Stream<String> winMips64TerminalUpdates() => const Stream<String>.empty();
 
 Future<CompilationResult> sendWinMips64Input(String text) async {
   return const CompilationResult(
