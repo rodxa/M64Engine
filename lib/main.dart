@@ -9,12 +9,15 @@ import 'winmips64_host_stub.dart'
     if (dart.library.io) 'winmips64_host_io.dart'
     as simulator;
 import 'M64_language.dart';
+import 'simulator_snapshot.dart';
 
 const _background = Color(0xFF151515);
 const _panel = Color(0xFF1E1E1E);
 const _border = Color(0xFF343434);
 const _text = Color(0xFFE0E0E0);
 const _muted = Color(0xFF888888);
+
+enum _RightPanelTab { terminal, statistics, cycles, registers, data, canvas }
 
 void main() {
   runApp(const M64EngineApp());
@@ -50,14 +53,18 @@ class _EditorScreenState extends State<EditorScreen> {
   late final CodeLineEditingController _controller;
   final ScrollController _terminalScrollController = ScrollController();
   final FocusNode _terminalFocusNode = FocusNode();
+  final ValueNotifier<SimulatorSnapshot?> _simulatorSnapshot =
+      ValueNotifier<SimulatorSnapshot?>(null);
+  final ValueNotifier<String> _terminalOutput = ValueNotifier<String>(
+    'Run your program to start WinMIPS64.',
+  );
   Future<void> _terminalInputQueue = Future<void>.value();
-  StreamSubscription<String>? _terminalOutputSubscription;
+  StreamSubscription<SimulatorSnapshot>? _simulatorUpdateSubscription;
   bool _isRunning = false;
   bool _isStarting = false;
   bool _isStopping = false;
-  bool _hasTerminalUpdate = false;
-  bool _showTerminal = false;
-  String _terminalOutput = 'Run your program to start WinMIPS64.';
+  bool _hasSimulatorUpdate = false;
+  _RightPanelTab _selectedTab = _RightPanelTab.terminal;
   String? _terminalError;
 
   @override
@@ -68,28 +75,31 @@ class _EditorScreenState extends State<EditorScreen> {
 
   @override
   void dispose() {
-    unawaited(_terminalOutputSubscription?.cancel() ?? Future<void>.value());
+    unawaited(_simulatorUpdateSubscription?.cancel() ?? Future<void>.value());
     if (_isRunning || _isStarting) {
       unawaited(simulator.stopWinMips64());
     }
     _terminalScrollController.dispose();
     _terminalFocusNode.dispose();
+    _simulatorSnapshot.dispose();
+    _terminalOutput.dispose();
     _controller.dispose();
     super.dispose();
   }
 
   Future<void> _runSource() async {
     if (_isRunning || _isStarting || _isStopping) return;
+    _terminalOutput.value = 'Starting WinMIPS64...';
+    _simulatorSnapshot.value = null;
     setState(() {
       _isStarting = true;
-      _showTerminal = true;
-      _terminalOutput = 'Starting WinMIPS64...';
+      _selectedTab = _RightPanelTab.terminal;
       _terminalError = null;
     });
-    await _terminalOutputSubscription?.cancel();
-    _hasTerminalUpdate = false;
-    _terminalOutputSubscription = simulator.winMips64TerminalUpdates().listen(
-      _handleTerminalOutput,
+    await _simulatorUpdateSubscription?.cancel();
+    _hasSimulatorUpdate = false;
+    _simulatorUpdateSubscription = simulator.winMips64SimulatorUpdates().listen(
+      _handleSimulatorUpdate,
     );
     final CompilationResult result = await simulator.startWinMips64(
       _controller.text,
@@ -98,18 +108,18 @@ class _EditorScreenState extends State<EditorScreen> {
       if (result.success) unawaited(simulator.stopWinMips64());
       return;
     }
+    _terminalOutput.value = result.success
+        ? (_hasSimulatorUpdate ? _terminalOutput.value : '')
+        : result.output;
     setState(() {
       _isStarting = false;
       _isRunning = result.success;
-      _terminalOutput = result.success
-          ? (_hasTerminalUpdate ? _terminalOutput : '')
-          : result.output;
     });
     if (result.success) {
       _terminalFocusNode.requestFocus();
     } else {
-      await _terminalOutputSubscription?.cancel();
-      _terminalOutputSubscription = null;
+      await _simulatorUpdateSubscription?.cancel();
+      _simulatorUpdateSubscription = null;
     }
   }
 
@@ -118,8 +128,8 @@ class _EditorScreenState extends State<EditorScreen> {
     setState(() => _isStopping = true);
     final CompilationResult result = await simulator.stopWinMips64();
     if (result.success) {
-      await _terminalOutputSubscription?.cancel();
-      _terminalOutputSubscription = null;
+      await _simulatorUpdateSubscription?.cancel();
+      _simulatorUpdateSubscription = null;
     }
     if (!mounted) return;
     setState(() {
@@ -129,18 +139,30 @@ class _EditorScreenState extends State<EditorScreen> {
     });
   }
 
-  void _handleTerminalOutput(String output) {
+  void _handleSimulatorUpdate(SimulatorSnapshot snapshot) {
     if (!mounted || (!_isStarting && !_isRunning) || _isStopping) return;
-    _hasTerminalUpdate = true;
-    if (output == _terminalOutput) return;
-    setState(() => _terminalOutput = output);
+    _hasSimulatorUpdate = true;
+    final terminalChanged = snapshot.terminal != _terminalOutput.value;
+    _simulatorSnapshot.value = snapshot;
+    _terminalOutput.value = snapshot.terminal;
+    if (!terminalChanged) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_terminalScrollController.hasClients) {
+      if (_selectedTab == _RightPanelTab.terminal &&
+          _terminalScrollController.hasClients) {
         _terminalScrollController.jumpTo(
           _terminalScrollController.position.maxScrollExtent,
         );
       }
     });
+  }
+
+  Widget _buildSnapshotView(
+    Widget Function(SimulatorSnapshot? snapshot) builder,
+  ) {
+    return ValueListenableBuilder<SimulatorSnapshot?>(
+      valueListenable: _simulatorSnapshot,
+      builder: (context, snapshot, _) => builder(snapshot),
+    );
   }
 
   void _handleTerminalKeyEvent(KeyEvent event) {
@@ -225,21 +247,37 @@ class _EditorScreenState extends State<EditorScreen> {
           final editor = _EditorPane(controller: _controller);
           final canvasOrTerminal = _Pane(
             header: _PanelTabs(
-              showTerminal: _showTerminal,
-              onSelected: (showTerminal) {
-                setState(() => _showTerminal = showTerminal);
+              selectedTab: _selectedTab,
+              onSelected: (selectedTab) {
+                setState(() => _selectedTab = selectedTab);
               },
             ),
-            child: _showTerminal
-                ? _TerminalPane(
-                    output: _terminalOutput,
-                    error: _terminalError,
-                    inputEnabled: _isRunning && !_isStopping,
-                    focusNode: _terminalFocusNode,
-                    scrollController: _terminalScrollController,
-                    onKeyEvent: _handleTerminalKeyEvent,
-                  )
-                : const _CanvasPane(),
+            child: switch (_selectedTab) {
+              _RightPanelTab.terminal => ValueListenableBuilder<String>(
+                valueListenable: _terminalOutput,
+                builder: (context, output, _) => _TerminalPane(
+                  output: output,
+                  error: _terminalError,
+                  inputEnabled: _isRunning && !_isStopping,
+                  focusNode: _terminalFocusNode,
+                  scrollController: _terminalScrollController,
+                  onKeyEvent: _handleTerminalKeyEvent,
+                ),
+              ),
+              _RightPanelTab.statistics => _buildSnapshotView(
+                (snapshot) => _StatisticsPane(snapshot: snapshot),
+              ),
+              _RightPanelTab.cycles => _buildSnapshotView(
+                (snapshot) => _CyclesPane(snapshot: snapshot),
+              ),
+              _RightPanelTab.registers => _buildSnapshotView(
+                (snapshot) => _RegistersPane(snapshot: snapshot),
+              ),
+              _RightPanelTab.data => _buildSnapshotView(
+                (snapshot) => _DataPane(snapshot: snapshot),
+              ),
+              _RightPanelTab.canvas => const _CanvasPane(),
+            },
           );
 
           return Padding(
@@ -336,31 +374,45 @@ class _CanvasPane extends StatelessWidget {
 }
 
 class _PanelTabs extends StatelessWidget {
-  const _PanelTabs({required this.showTerminal, required this.onSelected});
+  const _PanelTabs({required this.selectedTab, required this.onSelected});
 
-  final bool showTerminal;
-  final ValueChanged<bool> onSelected;
+  final _RightPanelTab selectedTab;
+  final ValueChanged<_RightPanelTab> onSelected;
 
   @override
   Widget build(BuildContext context) {
-    return Row(
-      children: [
-        _PanelTab(
-          key: const ValueKey('canvasTab'),
-          label: 'Canvas',
-          icon: Icons.dashboard_outlined,
-          selected: !showTerminal,
-          onPressed: () => onSelected(false),
-        ),
-        const SizedBox(width: 4),
-        _PanelTab(
-          key: const ValueKey('terminalTab'),
-          label: 'Terminal',
-          icon: Icons.terminal,
-          selected: showTerminal,
-          onPressed: () => onSelected(true),
-        ),
-      ],
+    const tabs = [
+      (tab: _RightPanelTab.terminal, label: 'Terminal', icon: Icons.terminal),
+      (
+        tab: _RightPanelTab.statistics,
+        label: 'Statistics',
+        icon: Icons.bar_chart,
+      ),
+      (tab: _RightPanelTab.cycles, label: 'Cycles', icon: Icons.timeline),
+      (tab: _RightPanelTab.registers, label: 'Registers', icon: Icons.memory),
+      (tab: _RightPanelTab.data, label: 'Data', icon: Icons.storage),
+      (
+        tab: _RightPanelTab.canvas,
+        label: 'Canvas',
+        icon: Icons.dashboard_outlined,
+      ),
+    ];
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        children: [
+          for (var index = 0; index < tabs.length; index++) ...[
+            if (index != 0) const SizedBox(width: 4),
+            _PanelTab(
+              key: ValueKey('${tabs[index].label.toLowerCase()}Tab'),
+              label: tabs[index].label,
+              icon: tabs[index].icon,
+              selected: selectedTab == tabs[index].tab,
+              onPressed: () => onSelected(tabs[index].tab),
+            ),
+          ],
+        ],
+      ),
     );
   }
 }
@@ -394,6 +446,585 @@ class _PanelTab extends StatelessWidget {
         minimumSize: const Size(0, 34),
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
+      ),
+    );
+  }
+}
+
+class _StatisticsPane extends StatelessWidget {
+  const _StatisticsPane({required this.snapshot});
+
+  final SimulatorSnapshot? snapshot;
+
+  @override
+  Widget build(BuildContext context) {
+    final statistics = snapshot?.statistics;
+    return _SnapshotPane(
+      title: 'Statistics',
+      child: statistics == null
+          ? const _SnapshotPlaceholder()
+          : ListView(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              children: [
+                _MetricRow('Cycles', '${statistics.cycles}'),
+                _MetricRow('Instructions', '${statistics.instructions}'),
+                _MetricRow('Cycles per instruction', statistics.cpi ?? '—'),
+                _MetricRow('Loads', '${statistics.loads}'),
+                _MetricRow('Stores', '${statistics.stores}'),
+                _MetricRow('RAW stalls', '${statistics.rawStalls}'),
+                _MetricRow('WAW stalls', '${statistics.wawStalls}'),
+                _MetricRow('WAR stalls', '${statistics.warStalls}'),
+                _MetricRow(
+                  'Structural stalls',
+                  '${statistics.structuralStalls}',
+                ),
+                _MetricRow(
+                  'Branch taken stalls',
+                  '${statistics.branchTakenStalls}',
+                ),
+                _MetricRow(
+                  'Branch misprediction stalls',
+                  '${statistics.branchMispredictionStalls}',
+                ),
+                _MetricRow('Code size', '${statistics.codeSize} bytes'),
+              ],
+            ),
+    );
+  }
+}
+
+class _RegistersPane extends StatelessWidget {
+  const _RegistersPane({required this.snapshot});
+
+  final SimulatorSnapshot? snapshot;
+
+  @override
+  Widget build(BuildContext context) {
+    final registers = snapshot;
+    return _SnapshotPane(
+      title: 'Registers',
+      child: registers == null
+          ? const _SnapshotPlaceholder()
+          : ListView.separated(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+              itemCount: 32,
+              separatorBuilder: (_, _) =>
+                  const Divider(height: 1, color: _border),
+              itemBuilder: (context, index) => SizedBox(
+                height: 32,
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: _RegisterValue(
+                        name: 'R$index',
+                        value: registers.integerRegisters[index],
+                      ),
+                    ),
+                    Expanded(
+                      child: _RegisterValue(
+                        name: 'F$index',
+                        value: registers.floatingRegisters[index],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+    );
+  }
+}
+
+class _DataPane extends StatelessWidget {
+  const _DataPane({required this.snapshot});
+
+  final SimulatorSnapshot? snapshot;
+
+  @override
+  Widget build(BuildContext context) {
+    final words = snapshot?.data;
+    return _SnapshotPane(
+      title: 'Data Memory',
+      child: words == null
+          ? const _SnapshotPlaceholder()
+          : ListView.separated(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+              itemCount: words.length,
+              separatorBuilder: (_, _) =>
+                  const Divider(height: 1, color: _border),
+              itemBuilder: (context, index) {
+                final word = words[index];
+                return Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          SizedBox(
+                            width: 76,
+                            child: Text(
+                              '0x${word.address.toRadixString(16).padLeft(8, '0')}',
+                              style: _monoStyle(color: _muted),
+                            ),
+                          ),
+                          Expanded(
+                            child: SelectableText(
+                              word.value,
+                              style: _monoStyle(color: _text),
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (word.label.trim().isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 3, left: 76),
+                          child: Text(
+                            word.label.trim(),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(color: _muted, fontSize: 11),
+                          ),
+                        ),
+                    ],
+                  ),
+                );
+              },
+            ),
+    );
+  }
+}
+
+class _CyclesPane extends StatefulWidget {
+  const _CyclesPane({required this.snapshot});
+
+  final SimulatorSnapshot? snapshot;
+
+  @override
+  State<_CyclesPane> createState() => _CyclesPaneState();
+}
+
+class _CyclesPaneState extends State<_CyclesPane> {
+  final ScrollController _horizontalController = ScrollController();
+  final ScrollController _verticalController = ScrollController();
+  final ScrollController _instructionController = ScrollController();
+  bool _synchronizingVerticalScroll = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _verticalController.addListener(_syncInstructionScroll);
+    _instructionController.addListener(_syncCycleScroll);
+  }
+
+  @override
+  void dispose() {
+    _verticalController.removeListener(_syncInstructionScroll);
+    _instructionController.removeListener(_syncCycleScroll);
+    _horizontalController.dispose();
+    _verticalController.dispose();
+    _instructionController.dispose();
+    super.dispose();
+  }
+
+  void _syncInstructionScroll() {
+    _syncVerticalScroll(_verticalController, _instructionController);
+  }
+
+  void _syncCycleScroll() {
+    _syncVerticalScroll(_instructionController, _verticalController);
+  }
+
+  void _syncVerticalScroll(ScrollController source, ScrollController target) {
+    if (_synchronizingVerticalScroll ||
+        !source.hasClients ||
+        !target.hasClients) {
+      return;
+    }
+
+    final targetOffset = source.offset
+        .clamp(0.0, target.position.maxScrollExtent)
+        .toDouble();
+    if ((target.offset - targetOffset).abs() < 0.5) return;
+
+    _synchronizingVerticalScroll = true;
+    target.jumpTo(targetOffset);
+    _synchronizingVerticalScroll = false;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final state = widget.snapshot;
+    if (state == null) {
+      return const _SnapshotPane(
+        title: 'Pipeline Cycles',
+        child: _SnapshotPlaceholder(),
+      );
+    }
+
+    const visibleCycleCount = 24;
+    final firstCycle = (state.statistics.cycles - visibleCycleCount + 1).clamp(
+      0,
+      state.statistics.cycles,
+    );
+    final cycleNumbers = [
+      for (var cycle = firstCycle; cycle <= state.statistics.cycles; cycle++)
+        cycle,
+    ];
+    final cycleColumnCharacters = state.statistics.cycles.toString().length > 6
+        ? state.statistics.cycles.toString().length
+        : 6;
+    final timelineWidth = cycleNumbers.length * cycleColumnCharacters * 7.2;
+
+    return _SnapshotPane(
+      title: 'Pipeline Cycles',
+      child: state.cycles.isEmpty
+          ? const _SnapshotPlaceholder()
+          : LayoutBuilder(
+              builder: (context, constraints) {
+                return ScrollConfiguration(
+                  behavior: ScrollConfiguration.of(
+                    context,
+                  ).copyWith(scrollbars: false),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      SizedBox(
+                        width: 190,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            const _CycleAddress('Instruction', isHeader: true),
+                            const Divider(height: 1, color: _border),
+                            Expanded(
+                              child: ListView.builder(
+                                controller: _instructionController,
+                                itemCount: state.cycles.length,
+                                itemBuilder: (context, index) {
+                                  final instruction = state.cycles[index];
+                                  return _CycleAddress(
+                                    instruction.instruction.isEmpty
+                                        ? '(unknown)'
+                                        : instruction.instruction,
+                                  );
+                                },
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const VerticalDivider(
+                        width: 1,
+                        thickness: 1,
+                        color: Color(0xFF555555),
+                      ),
+                      Expanded(
+                        child: Scrollbar(
+                          key: const ValueKey('cyclesVerticalScrollbar'),
+                          controller: _verticalController,
+                          thumbVisibility: true,
+                          notificationPredicate: (notification) =>
+                              notification.metrics.axis == Axis.vertical,
+                          child: Scrollbar(
+                            key: const ValueKey('cyclesHorizontalScrollbar'),
+                            controller: _horizontalController,
+                            thumbVisibility: true,
+                            notificationPredicate: (notification) =>
+                                notification.metrics.axis == Axis.horizontal,
+                            child: SingleChildScrollView(
+                              controller: _horizontalController,
+                              scrollDirection: Axis.horizontal,
+                              child: SizedBox(
+                                width: timelineWidth,
+                                height: constraints.maxHeight,
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    _CycleRow(
+                                      columnCharacters: cycleColumnCharacters,
+                                      stageValues: [
+                                        for (final cycle in cycleNumbers)
+                                          '$cycle',
+                                      ],
+                                      isHeader: true,
+                                    ),
+                                    const Divider(height: 1, color: _border),
+                                    Expanded(
+                                      child: ListView.builder(
+                                        controller: _verticalController,
+                                        itemCount: state.cycles.length,
+                                        itemBuilder: (context, index) {
+                                          final instruction =
+                                              state.cycles[index];
+                                          return _CycleRow(
+                                            columnCharacters:
+                                                cycleColumnCharacters,
+                                            stageValues: [
+                                              for (final cycle in cycleNumbers)
+                                                _cycleStageAt(
+                                                  instruction,
+                                                  cycle,
+                                                ),
+                                            ],
+                                          );
+                                        },
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+    );
+  }
+}
+
+String _cycleStageAt(SimulatorInstructionCycles instruction, int cycle) {
+  final index = cycle - instruction.stageStartCycle;
+  if (index < 0 || index >= instruction.stages.length) return '';
+  final entry = instruction.stages[index];
+  if (entry.cause == 1) return 'RAW';
+  if (entry.cause == 2) return 'WAW';
+  if (entry.cause == 5) return 'STR';
+  if (entry.cause == 6) return 'WAR';
+  return switch (entry.stage) {
+    1 => 'IF',
+    2 => 'ID',
+    3 => 'EX',
+    4 => 'A${entry.substage}',
+    5 => 'M${entry.substage}',
+    6 => 'DIV',
+    7 => 'MEM',
+    8 => 'WB',
+    _ => '',
+  };
+}
+
+class _CycleRow extends StatelessWidget {
+  const _CycleRow({
+    required this.columnCharacters,
+    required this.stageValues,
+    this.isHeader = false,
+  });
+
+  final int columnCharacters;
+  final List<String> stageValues;
+  final bool isHeader;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = isHeader ? _muted : _text;
+    final row = StringBuffer();
+    for (final value in stageValues) {
+      row.write(value.padRight(columnCharacters));
+    }
+    return SizedBox(
+      height: 30,
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: Text(
+          row.toString(),
+          maxLines: 1,
+          softWrap: false,
+          style: _monoStyle(color: color, fontSize: 11),
+        ),
+      ),
+    );
+  }
+}
+
+class _CycleAddress extends StatelessWidget {
+  const _CycleAddress(this.address, {this.isHeader = false});
+
+  final String address;
+  final bool isHeader;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: 30,
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: Text(
+          address,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: _monoStyle(color: isHeader ? _muted : _text, fontSize: 11),
+        ),
+      ),
+    );
+  }
+}
+
+class _SnapshotPane extends StatelessWidget {
+  const _SnapshotPane({required this.title, required this.child});
+
+  final String title;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return ColoredBox(
+      color: const Color(0xFF181818),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            child: Text(
+              title,
+              style: const TextStyle(color: _muted, fontSize: 12),
+            ),
+          ),
+          const Divider(height: 1, color: _border),
+          Expanded(child: child),
+        ],
+      ),
+    );
+  }
+}
+
+class _SnapshotPlaceholder extends StatelessWidget {
+  const _SnapshotPlaceholder();
+
+  @override
+  Widget build(BuildContext context) {
+    return const Center(
+      child: Text(
+        'Run a program to view simulator state.',
+        style: TextStyle(color: _muted, fontSize: 12),
+      ),
+    );
+  }
+}
+
+class _MetricRow extends StatelessWidget {
+  const _MetricRow(this.label, this.value);
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 11),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(label, style: const TextStyle(color: _muted)),
+          ),
+          const SizedBox(width: 8),
+          Text(value, style: _monoStyle(color: _text)),
+        ],
+      ),
+    );
+  }
+}
+
+class _RegisterValue extends StatelessWidget {
+  const _RegisterValue({required this.name, required this.value});
+
+  final String name;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        SizedBox(
+          width: 32,
+          child: Text(name, style: _monoStyle(color: _muted)),
+        ),
+        Expanded(
+          child: SelectableText(
+            value,
+            style: _monoStyle(color: _text, fontSize: 11),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+TextStyle _monoStyle({required Color color, double fontSize = 12}) {
+  return TextStyle(
+    color: color,
+    fontFamily: 'Consolas',
+    fontFamilyFallback: const ['monospace'],
+    fontSize: fontSize,
+  );
+}
+
+class _TerminalOutput extends StatefulWidget {
+  const _TerminalOutput({required this.output, required this.cursorEnabled});
+
+  final String output;
+  final bool cursorEnabled;
+
+  @override
+  State<_TerminalOutput> createState() => _TerminalOutputState();
+}
+
+class _TerminalOutputState extends State<_TerminalOutput> {
+  Timer? _cursorTimer;
+  bool _cursorVisible = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _updateCursor(widget.cursorEnabled);
+  }
+
+  @override
+  void didUpdateWidget(covariant _TerminalOutput oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.cursorEnabled != widget.cursorEnabled) {
+      _updateCursor(widget.cursorEnabled);
+    }
+  }
+
+  void _updateCursor(bool enabled) {
+    _cursorTimer?.cancel();
+    _cursorVisible = enabled;
+    if (enabled) {
+      _cursorTimer = Timer.periodic(const Duration(milliseconds: 500), (_) {
+        setState(() => _cursorVisible = !_cursorVisible);
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _cursorTimer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SelectableText.rich(
+      TextSpan(
+        style: const TextStyle(
+          color: _text,
+          fontFamily: 'Consolas',
+          fontFamilyFallback: ['monospace'],
+          fontSize: 13,
+          height: 1.5,
+        ),
+        children: [
+          TextSpan(text: widget.output),
+          TextSpan(
+            text: '_',
+            style: TextStyle(
+              color: _cursorVisible ? _text : Colors.transparent,
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -453,15 +1084,9 @@ class _TerminalPane extends StatelessWidget {
                           padding: const EdgeInsets.all(12),
                           child: Align(
                             alignment: Alignment.topLeft,
-                            child: SelectableText(
-                              output,
-                              style: const TextStyle(
-                                color: _text,
-                                fontFamily: 'Consolas',
-                                fontFamilyFallback: ['monospace'],
-                                fontSize: 13,
-                                height: 1.5,
-                              ),
+                            child: _TerminalOutput(
+                              output: output,
+                              cursorEnabled: inputEnabled,
                             ),
                           ),
                         ),

@@ -113,7 +113,9 @@ void main() {
     expect(highlighted, contains('<span class="hljs-parentesis">)</span>'));
   });
 
-  testWidgets('shows an empty editor and blank canvas', (tester) async {
+  testWidgets('shows the terminal by default with an empty editor', (
+    tester,
+  ) async {
     tester.view.physicalSize = const Size(1100, 760);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -124,7 +126,19 @@ void main() {
     expect(find.text('Code'), findsOneWidget);
     expect(find.byKey(const ValueKey('canvasTab')), findsOneWidget);
     expect(find.byKey(const ValueKey('terminalTab')), findsOneWidget);
-    expect(find.text('Terminal'), findsOneWidget);
+    expect(find.text('Terminal'), findsNWidgets(2));
+    expect(
+      tester.getTopLeft(find.byKey(const ValueKey('terminalTab'))).dx,
+      lessThan(tester.getTopLeft(find.byKey(const ValueKey('canvasTab'))).dx),
+    );
+    expect(
+      find.textContaining('Run your program to start WinMIPS64.'),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('terminalKeyboardListener')),
+      findsOneWidget,
+    );
     expect(find.byKey(const ValueKey('runProgramButton')), findsOneWidget);
     expect(find.text('Compile'), findsNothing);
 
@@ -145,11 +159,31 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     await tester.pumpWidget(const M64EngineApp());
 
+    expect(
+      find.byKey(const ValueKey('terminalKeyboardListener')),
+      findsOneWidget,
+    );
+
+    await tester.ensureVisible(find.byKey(const ValueKey('canvasTab')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('canvasTab')));
+    await tester.pumpAndSettle();
+    expect(find.text('Canvas'), findsNWidgets(2));
+    expect(
+      find.byKey(const ValueKey('terminalKeyboardListener')),
+      findsNothing,
+    );
+
+    await tester.ensureVisible(find.byKey(const ValueKey('terminalTab')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('terminalTab')));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('runProgramButton')), findsOneWidget);
     expect(find.byKey(const ValueKey('runButton')), findsNothing);
-    expect(find.text('Run your program to start WinMIPS64.'), findsOneWidget);
+    expect(
+      find.textContaining('Run your program to start WinMIPS64.'),
+      findsOneWidget,
+    );
     expect(
       find.byKey(const ValueKey('terminalKeyboardListener')),
       findsOneWidget,
@@ -157,6 +191,8 @@ void main() {
     expect(find.byType(TextField), findsNothing);
     expect(find.text('Run a program to enter input'), findsOneWidget);
 
+    await tester.ensureVisible(find.byKey(const ValueKey('canvasTab')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('canvasTab')));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('runButton')), findsNothing);
@@ -184,6 +220,36 @@ void main() {
     expect(find.text('Code'), findsOneWidget);
     expect(find.byKey(const ValueKey('canvasTab')), findsOneWidget);
     expect(tester.takeException(), isNull);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('opens simulator statistics, cycles, registers, and data tabs', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1100, 760);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(const M64EngineApp());
+
+    for (final tab in [
+      ('statisticsTab', 'Statistics', 2),
+      ('cyclesTab', 'Pipeline Cycles', 1),
+      ('registersTab', 'Registers', 2),
+      ('dataTab', 'Data Memory', 1),
+    ]) {
+      final tabFinder = find.byKey(ValueKey(tab.$1));
+      await tester.ensureVisible(tabFinder);
+      await tester.pumpAndSettle();
+      await tester.tap(tabFinder);
+      await tester.pumpAndSettle();
+      expect(find.text(tab.$2), findsNWidgets(tab.$3));
+      expect(
+        find.text('Run a program to view simulator state.'),
+        findsOneWidget,
+      );
+    }
 
     await tester.pumpWidget(const SizedBox.shrink());
   });

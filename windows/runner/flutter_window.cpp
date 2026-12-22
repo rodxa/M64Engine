@@ -168,7 +168,7 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
       const std::string terminal_update =
           winmips64_host_->TakeTerminalUpdate();
       winmips64_channel_->InvokeMethod(
-          "terminalUpdate",
+          "simulatorUpdate",
           std::make_unique<flutter::EncodableValue>(terminal_update));
     }
     return 0;

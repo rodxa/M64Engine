@@ -1,4 +1,5 @@
 import 'compile_result.dart';
+import 'simulator_snapshot.dart';
 
 Future<CompilationResult> startWinMips64(String source) async {
   return const CompilationResult(
@@ -7,7 +8,8 @@ Future<CompilationResult> startWinMips64(String source) async {
   );
 }
 
-Stream<String> winMips64TerminalUpdates() => const Stream<String>.empty();
+Stream<SimulatorSnapshot> winMips64SimulatorUpdates() =>
+    const Stream<SimulatorSnapshot>.empty();
 
 Future<CompilationResult> sendWinMips64Input(String text) async {
   return const CompilationResult(

@@ -39,6 +39,68 @@ static char *directives[]=
  ".code",
  NULL};
 
+static bool CStringToUtf8(const CString& value, std::string* utf8)
+{
+	std::wstring wide_text;
+#ifdef _UNICODE
+	wide_text.assign(value.GetString(), value.GetLength());
+#else
+	const int source_length = value.GetLength();
+	const int wide_length = source_length == 0 ? 0 :
+		MultiByteToWideChar(CP_ACP, 0, value.GetString(), source_length,
+							NULL, 0);
+	if (source_length > 0 && wide_length == 0) return false;
+	wide_text.resize(wide_length);
+	if (wide_length > 0 &&
+		MultiByteToWideChar(CP_ACP, 0, value.GetString(), source_length,
+							&wide_text[0], wide_length) == 0)
+		return false;
+#endif
+
+	const int utf8_length = wide_text.empty() ? 0 :
+		WideCharToMultiByte(CP_UTF8, 0, wide_text.data(),
+							static_cast<int>(wide_text.size()), NULL, 0,
+							NULL, NULL);
+	if (!wide_text.empty() && utf8_length == 0) return false;
+	utf8->resize(utf8_length);
+	return utf8_length == 0 ||
+		WideCharToMultiByte(CP_UTF8, 0, wide_text.data(),
+							static_cast<int>(wide_text.size()), &(*utf8)[0],
+							utf8_length, NULL, NULL) != 0;
+}
+
+static void AppendJsonString(std::string* json, const std::string& value)
+{
+	static const char hex[] = "0123456789abcdef";
+	json->push_back('"');
+	for (std::string::const_iterator it = value.begin(); it != value.end(); ++it)
+	{
+		const unsigned char character = static_cast<unsigned char>(*it);
+		switch (character)
+		{
+		case '"': json->append("\\\""); break;
+		case '\\': json->append("\\\\"); break;
+		case '\b': json->append("\\b"); break;
+		case '\f': json->append("\\f"); break;
+		case '\n': json->append("\\n"); break;
+		case '\r': json->append("\\r"); break;
+		case '\t': json->append("\\t"); break;
+		default:
+			if (character < 0x20)
+			{
+				json->append("\\u00");
+				json->push_back(hex[character >> 4]);
+				json->push_back(hex[character & 0x0f]);
+			}
+			else
+			{
+				json->push_back(static_cast<char>(character));
+			}
+		}
+	}
+	json->push_back('"');
+}
+
 static op_code_info codes[]={
 {"lb",     I_TYPE, LOAD,   SI(I_LB)},
 {"lbu",    I_TYPE, LOAD,   SI(I_LBU)},
@@ -629,45 +691,143 @@ void CWinEVEDoc::PublishTerminal()
 {
 	if (cpu.Terminal == published_terminal) return;
 
-	std::wstring wide_text;
-#ifdef _UNICODE
-	wide_text.assign(cpu.Terminal.GetString(), cpu.Terminal.GetLength());
-#else
-	const int source_length = cpu.Terminal.GetLength();
-	const int wide_length = source_length == 0 ? 0 :
-		MultiByteToWideChar(CP_ACP, 0, cpu.Terminal.GetString(),
-							source_length, NULL, 0);
-	if (source_length > 0 && wide_length == 0)
-	{
-		OutputDebugString(_T("Could not encode WinMIPS64 terminal output."));
-		return;
-	}
-	wide_text.resize(wide_length);
-	if (wide_length > 0 &&
-		MultiByteToWideChar(CP_ACP, 0, cpu.Terminal.GetString(),
-							source_length, &wide_text[0], wide_length) == 0)
-	{
-		OutputDebugString(_T("Could not encode WinMIPS64 terminal output."));
-		return;
-	}
-#endif
+	PublishSimulatorState(TRUE);
+}
 
-	const int utf8_length = wide_text.empty() ? 0 :
-		WideCharToMultiByte(CP_UTF8, 0, wide_text.data(),
-							static_cast<int>(wide_text.size()),
-							NULL, 0, NULL, NULL);
-	if (!wide_text.empty() && utf8_length == 0)
+void CWinEVEDoc::PublishSimulatorState(BOOL force)
+{
+	const ULONGLONG current_time = GetTickCount64();
+	if (!force && current_time - last_simulator_state_publish < 50) return;
+
+	std::string terminal;
+	if (!CStringToUtf8(cpu.Terminal, &terminal))
 	{
-		OutputDebugString(_T("Could not encode WinMIPS64 terminal output."));
+		OutputDebugString(_T("Could not encode WinMIPS64 simulator state."));
 		return;
 	}
-	std::string utf8(utf8_length, '\0');
-	if (utf8_length > 0 &&
-		WideCharToMultiByte(CP_UTF8, 0, wide_text.data(),
-							static_cast<int>(wide_text.size()), &utf8[0],
-							utf8_length, NULL, NULL) == 0)
+
+	std::string snapshot;
+	char number[64];
+	snapshot.append("{\"terminal\":");
+	AppendJsonString(&snapshot, terminal);
+	snapshot.append(",\"statistics\":{\"cycles\":");
+	snapshot.append(std::to_string(cycles));
+	snapshot.append(",\"instructions\":");
+	snapshot.append(std::to_string(instructions));
+	snapshot.append(",\"cpi\":");
+	if (instructions == 0)
 	{
-		OutputDebugString(_T("Could not encode WinMIPS64 terminal output."));
+		snapshot.append("null");
+	}
+	else
+	{
+		sprintf_s(number, sizeof(number), "%.3f",
+				  static_cast<double>(cycles) / instructions);
+		AppendJsonString(&snapshot, number);
+	}
+	snapshot.append(",\"loads\":");
+	snapshot.append(std::to_string(loads));
+	snapshot.append(",\"stores\":");
+	snapshot.append(std::to_string(stores));
+	snapshot.append(",\"rawStalls\":");
+	snapshot.append(std::to_string(raw_stalls));
+	snapshot.append(",\"wawStalls\":");
+	snapshot.append(std::to_string(waw_stalls));
+	snapshot.append(",\"warStalls\":");
+	snapshot.append(std::to_string(war_stalls));
+	snapshot.append(",\"structuralStalls\":");
+	snapshot.append(std::to_string(structural_stalls));
+	snapshot.append(",\"branchTakenStalls\":");
+	snapshot.append(std::to_string(branch_taken_stalls));
+	snapshot.append(",\"branchMispredictionStalls\":");
+	snapshot.append(std::to_string(branch_misprediction_stalls));
+	snapshot.append(",\"codeSize\":");
+	snapshot.append(std::to_string(codeptr));
+	snapshot.append("},\"registers\":{\"integer\":[");
+	for (unsigned int i = 0; i < 32; ++i)
+	{
+		if (i != 0) snapshot.push_back(',');
+		sprintword(number, cpu.rreg[i].val);
+		AppendJsonString(&snapshot, number);
+	}
+	snapshot.append("],\"floating\":[");
+	for (unsigned int i = 0; i < 32; ++i)
+	{
+		if (i != 0) snapshot.push_back(',');
+		DOUBLE64 value;
+		value.s = cpu.rreg[i + 32].val;
+		sprintdouble(number, value.d);
+		AppendJsonString(&snapshot, number);
+	}
+	snapshot.append("]},\"data\":[");
+	for (unsigned int i = 0; i < DATASIZE; i += STEP)
+	{
+		if (i != 0) snapshot.push_back(',');
+		snapshot.append("{\"address\":");
+		snapshot.append(std::to_string(i));
+		snapshot.append(",\"value\":");
+		sprintword(number, pack(&cpu.data[i]));
+		AppendJsonString(&snapshot, number);
+		snapshot.append(",\"label\":");
+		std::string label;
+		if (!CStringToUtf8(datalines[i / STEP], &label))
+		{
+			OutputDebugString(_T("Could not encode WinMIPS64 data labels."));
+			return;
+		}
+		AppendJsonString(&snapshot, label);
+		snapshot.push_back('}');
+	}
+	snapshot.append("],\"cycles\":[");
+	const unsigned int first_visible_cycle =
+		cycles >= 24 ? cycles - 23 : 0;
+	for (unsigned int i = 0; i < entries; ++i)
+	{
+		if (i != 0) snapshot.push_back(',');
+		const unsigned int available_cycles = cycles >= history[i].start_cycle
+			? cycles - history[i].start_cycle
+			: 0;
+		const unsigned int last_cycle = available_cycles < 499
+			? history[i].start_cycle + available_cycles
+			: history[i].start_cycle + 499;
+		const unsigned int first_cycle =
+			first_visible_cycle > history[i].start_cycle
+			? first_visible_cycle
+			: history[i].start_cycle;
+		std::string instruction;
+		const unsigned int instruction_index = history[i].IR / 4;
+		if (instruction_index < CODESIZE / 4 &&
+			!CStringToUtf8(assembly[instruction_index], &instruction))
+		{
+			OutputDebugString(_T("Could not encode WinMIPS64 instruction text."));
+			return;
+		}
+		snapshot.append("{\"address\":");
+		snapshot.append(std::to_string(history[i].IR));
+		snapshot.append(",\"instruction\":");
+		AppendJsonString(&snapshot, instruction);
+		snapshot.append(",\"startCycle\":");
+		snapshot.append(std::to_string(history[i].start_cycle));
+		snapshot.append(",\"stageStartCycle\":");
+		snapshot.append(std::to_string(first_cycle));
+		snapshot.append(",\"stages\":[");
+		for (unsigned int cycle = first_cycle; cycle <= last_cycle; ++cycle)
+		{
+			if (cycle != first_cycle) snapshot.push_back(',');
+			const unsigned int status_index =
+				cycle - history[i].start_cycle;
+			sprintf_s(number, sizeof(number), "[%u,%u,%u]",
+					  history[i].status[status_index].stage,
+					  history[i].status[status_index].substage,
+					  history[i].status[status_index].cause);
+			snapshot.append(number);
+		}
+		snapshot.append("]}");
+	}
+	snapshot.append("]}");
+	if (snapshot == published_simulator_state)
+	{
+		last_simulator_state_publish = current_time;
 		return;
 	}
 
@@ -692,14 +852,14 @@ void CWinEVEDoc::PublishTerminal()
 		return;
 	}
 
-	if (utf8.size() > MAXDWORD)
+	if (snapshot.size() > MAXDWORD)
 	{
 		CloseHandle(pipe);
-		OutputDebugString(_T("WinMIPS64 terminal output is too large."));
+		OutputDebugString(_T("WinMIPS64 simulator state is too large."));
 		return;
 	}
 
-	const DWORD snapshot_size = static_cast<DWORD>(utf8.size());
+	const DWORD snapshot_size = static_cast<DWORD>(snapshot.size());
 	DWORD bytes_written = 0;
 	BOOL write_succeeded =
 		WriteFile(pipe, &snapshot_size, sizeof(snapshot_size), &bytes_written,
@@ -708,17 +868,19 @@ void CWinEVEDoc::PublishTerminal()
 	if (write_succeeded && snapshot_size > 0)
 	{
 		write_succeeded =
-			WriteFile(pipe, utf8.data(), snapshot_size, &bytes_written, NULL) &&
+			WriteFile(pipe, snapshot.data(), snapshot_size, &bytes_written, NULL) &&
 			bytes_written == snapshot_size;
 	}
 	CloseHandle(pipe);
 	if (!write_succeeded)
 	{
-		OutputDebugString(_T("Could not publish WinMIPS64 terminal output."));
+		OutputDebugString(_T("Could not publish WinMIPS64 simulator state."));
 		return;
 	}
 
 	published_terminal = cpu.Terminal;
+	published_simulator_state = snapshot;
+	last_simulator_state_publish = current_time;
 }
 
 int CWinEVEDoc::update_io(processor *cpu)
@@ -1061,13 +1223,19 @@ int CWinEVEDoc::one_cycle(pipeline *pipe,processor *cpu,BOOL show)
 	cycles++;
 	process_result(&result,show);
 	update_history(pipe,cpu,&result);
-	if (update_io(cpu)) return WAITING_FOR_INPUT;
+	if (update_io(cpu))
+	{
+		PublishSimulatorState();
+		return WAITING_FOR_INPUT;
+	}
 	if (status==HALTED) 
 	{
 		cpu->status=HALTED;
+		PublishSimulatorState();
 		return HALTED;
 	}
 
+	PublishSimulatorState();
 	return status;
 }
 
@@ -1082,6 +1250,7 @@ void CWinEVEDoc::OnExecuteSingle()
 	}
 	UpdateAllViews(NULL,1L);	// send hint that								
 								// code window should be scrolled
+	PublishSimulatorState(TRUE);
 }
 
 void CWinEVEDoc::OnExecuteMulticycle() 
@@ -1104,6 +1273,7 @@ void CWinEVEDoc::OnExecuteMulticycle()
 	simulation_running=FALSE;
 	UpdateAllViews(NULL,1L);	// send hint that	
 								// code window should be scrolled
+	PublishSimulatorState(TRUE);
 }
 
 void CWinEVEDoc::OnExecuteStop() 
@@ -1145,6 +1315,7 @@ void CWinEVEDoc::OnExecuteRunto()
 	pStatus->SetPaneText(0,buf);
 	UpdateAllViews(NULL,1L);	// send hint that		
 								// code window should be scrolled
+	PublishSimulatorState(TRUE);
 }
 
 int CWinEVEDoc::openfile(CString fname)

@@ -10,6 +10,7 @@
 #endif // _MSC_VER >= 1000
 
 #include "utils.h"
+#include <string>
 
 
 #define MIN_CODEBITS 8
@@ -108,7 +109,10 @@ public:
 	int openfile(CString);
 	void AppendTerminalError(const CString& message);
 	void PublishTerminal();
+	void PublishSimulatorState(BOOL force = FALSE);
 	CString published_terminal;
+	std::string published_simulator_state;
+	ULONGLONG last_simulator_state_publish = 0;
 
 protected:
 	BOOL getcodesym(char *&,WORD32 *);

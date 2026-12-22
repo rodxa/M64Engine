@@ -5,15 +5,17 @@ import 'package:flutter/foundation.dart' show FlutterError;
 import 'package:flutter/services.dart';
 
 import 'compile_result.dart';
+import 'simulator_snapshot.dart';
 
 const _executableAsset = 'assets/winmips64/WinMIPS64.exe';
 const _winMipsChannel = MethodChannel('m64_engine/winmips64');
 
 Directory? _workingDirectory;
-final StreamController<String> _terminalUpdates =
-    StreamController<String>.broadcast(sync: true);
+final StreamController<SimulatorSnapshot> _simulatorUpdates =
+    StreamController<SimulatorSnapshot>.broadcast(sync: true);
 
-Stream<String> winMips64TerminalUpdates() => _terminalUpdates.stream;
+Stream<SimulatorSnapshot> winMips64SimulatorUpdates() =>
+    _simulatorUpdates.stream;
 
 Future<CompilationResult> startWinMips64(String source) async {
   if (!Platform.isWindows) {
@@ -55,19 +57,26 @@ Future<CompilationResult> startWinMips64(String source) async {
     final sourceFile = File('${workingDirectory.path}\\program.s');
     await sourceFile.writeAsString(source, flush: true);
     _winMipsChannel.setMethodCallHandler((call) async {
-      if (call.method != 'terminalUpdate') {
+      if (call.method != 'simulatorUpdate') {
         throw MissingPluginException(
           'Unknown WinMIPS64 callback: ${call.method}',
         );
       }
-      final output = call.arguments;
-      if (output is! String) {
+      final payload = call.arguments;
+      if (payload is! String) {
         throw PlatformException(
-          code: 'invalid_terminal_update',
-          message: 'WinMIPS64 sent an invalid terminal snapshot.',
+          code: 'invalid_simulator_update',
+          message: 'WinMIPS64 sent an invalid simulator snapshot.',
         );
       }
-      _terminalUpdates.add(output);
+      try {
+        _simulatorUpdates.add(SimulatorSnapshot.decode(payload));
+      } on FormatException catch (error) {
+        throw PlatformException(
+          code: 'invalid_simulator_update',
+          message: 'Could not decode WinMIPS64 state: ${error.message}',
+        );
+      }
     });
 
     await _winMipsChannel.invokeMethod<void>('start', {
