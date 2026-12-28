@@ -1,10 +1,13 @@
 import 'dart:async';
+import 'dart:io';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:re_editor/re_editor.dart';
 
 import 'compile_result.dart';
+import 'project_store.dart';
 import 'winmips64_host_stub.dart'
     if (dart.library.io) 'winmips64_host_io.dart'
     as simulator;
@@ -18,6 +21,17 @@ const _text = Color(0xFFE0E0E0);
 const _muted = Color(0xFF888888);
 
 enum _RightPanelTab { terminal, statistics, cycles, registers, data, canvas }
+
+enum _ProjectAction {
+  newProject,
+  openProject,
+  openRecent,
+  revealProjectsFolder,
+  save,
+  saveAs,
+}
+
+enum _UnsavedChoice { save, discard, cancel }
 
 void main() {
   runApp(const M64EngineApp());
@@ -51,6 +65,7 @@ class EditorScreen extends StatefulWidget {
 
 class _EditorScreenState extends State<EditorScreen> {
   late final CodeLineEditingController _controller;
+  late final ProjectStore _projectStore;
   final ScrollController _terminalScrollController = ScrollController();
   final FocusNode _terminalFocusNode = FocusNode();
   final ValueNotifier<SimulatorSnapshot?> _simulatorSnapshot =
@@ -64,13 +79,19 @@ class _EditorScreenState extends State<EditorScreen> {
   bool _isStarting = false;
   bool _isStopping = false;
   bool _hasSimulatorUpdate = false;
+  bool _isDirty = false;
+  String _savedSource = '';
+  String? _activeProjectName;
+  File? _activeProjectFile;
   _RightPanelTab _selectedTab = _RightPanelTab.terminal;
   String? _terminalError;
 
   @override
   void initState() {
     super.initState();
+    _projectStore = ProjectStore.forExecutableDirectory();
     _controller = CodeLineEditingController.fromText('');
+    _controller.addListener(_handleEditorChanged);
   }
 
   @override
@@ -83,8 +104,364 @@ class _EditorScreenState extends State<EditorScreen> {
     _terminalFocusNode.dispose();
     _simulatorSnapshot.dispose();
     _terminalOutput.dispose();
+    _controller.removeListener(_handleEditorChanged);
     _controller.dispose();
     super.dispose();
+  }
+
+  void _handleEditorChanged() {
+    final isDirty = _controller.text != _savedSource;
+    if (isDirty == _isDirty) return;
+    setState(() => _isDirty = isDirty);
+  }
+
+  void _showProjectError(Object error) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text('Project operation failed: $error')));
+  }
+
+  Future<String?> _promptForProjectName({String initialName = ''}) async {
+    final nameController = TextEditingController(text: initialName);
+    String? validationError;
+    try {
+      return await showDialog<String>(
+        context: context,
+        builder: (dialogContext) => StatefulBuilder(
+          builder: (context, setDialogState) {
+            void submit() {
+              try {
+                Navigator.pop(
+                  dialogContext,
+                  ProjectStore.normalizeName(nameController.text),
+                );
+              } on FormatException catch (error) {
+                setDialogState(() => validationError = error.message);
+              }
+            }
+
+            return AlertDialog(
+              title: Text(
+                initialName.isEmpty ? 'New Project' : 'Save Project As',
+              ),
+              content: TextField(
+                key: const ValueKey('projectNameField'),
+                controller: nameController,
+                autofocus: true,
+                decoration: InputDecoration(
+                  labelText: 'Project name',
+                  suffixText: '.s',
+                  errorText: validationError,
+                ),
+                onSubmitted: (_) => submit(),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(dialogContext),
+                  child: const Text('Cancel'),
+                ),
+                FilledButton(
+                  key: const ValueKey('confirmProjectNameButton'),
+                  onPressed: submit,
+                  child: const Text(
+                    'Create',
+                    style: TextStyle(color: Color.fromARGB(255, 255, 255, 255)),
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+      );
+    } finally {
+      nameController.dispose();
+    }
+  }
+
+  Future<bool> _confirmCanReplaceSource() async {
+    if (!_isDirty) return true;
+    final choice = await showDialog<_UnsavedChoice>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Unsaved changes'),
+        content: const Text(
+          'Save your changes before replacing the current project?',
+        ),
+        actions: [
+          TextButton(
+            key: const ValueKey('discardChangesButton'),
+            onPressed: () => Navigator.pop(context, _UnsavedChoice.discard),
+            child: const Text('Discard'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, _UnsavedChoice.cancel),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            key: const ValueKey('saveChangesButton'),
+            onPressed: () => Navigator.pop(context, _UnsavedChoice.save),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    return switch (choice) {
+      _UnsavedChoice.discard => true,
+      _UnsavedChoice.save => _saveCurrentProject(),
+      _UnsavedChoice.cancel || null => false,
+    };
+  }
+
+  Future<void> _createNewProject() async {
+    final name = await _promptForProjectName();
+    if (!mounted || name == null) return;
+
+    try {
+      final projects = await _projectStore.listProjects();
+      if (!mounted) return;
+      if (projects.any(
+        (project) =>
+            ProjectStore.projectFileName(project).toLowerCase() ==
+            '$name.s'.toLowerCase(),
+      )) {
+        throw ProjectAlreadyExistsException(name);
+      }
+      if (!await _confirmCanReplaceSource() || !mounted) return;
+      final project = await _projectStore.saveProject(name, '');
+      _setCurrentProject(project, '');
+    } on FileSystemException catch (error) {
+      _showProjectError(error);
+    } on ProjectAlreadyExistsException catch (error) {
+      _showProjectError(error);
+    } on FormatException catch (error) {
+      _showProjectError(error);
+    }
+  }
+
+  Future<void> _openFromExplorer() async {
+    try {
+      final result = await FilePicker.platform.pickFiles(
+        dialogTitle: 'Open MIPS64 Project',
+        type: FileType.custom,
+        allowedExtensions: const ['s'],
+        allowMultiple: false,
+        lockParentWindow: true,
+      );
+      if (!mounted || result == null) return;
+      if (result.files.isEmpty || result.files.single.path == null) {
+        throw const FormatException(
+          'The selected project did not include a file path.',
+        );
+      }
+
+      final project = File(result.files.single.path!);
+      if (!project.path.toLowerCase().endsWith('.s')) {
+        throw const FormatException('Choose an .s assembly file.');
+      }
+      final source = await project.readAsString();
+      if (!mounted) return;
+      final canReplaceSource = await _confirmCanReplaceSource();
+      if (!mounted || !canReplaceSource) return;
+      _setCurrentProject(project, source);
+      if (_projectStore.isManagedProject(project)) {
+        await _projectStore.recordRecent(project);
+      }
+    } on FileSystemException catch (error) {
+      _showProjectError(error);
+    } on FormatException catch (error) {
+      _showProjectError(error);
+    } on PlatformException catch (error) {
+      _showProjectError(error);
+    }
+  }
+
+  Future<void> _revealProjectsInExplorer() async {
+    if (!Platform.isWindows) {
+      _showProjectError(
+        UnsupportedError('File Explorer is available only on Windows.'),
+      );
+      return;
+    }
+
+    try {
+      await _projectStore.directory.create(recursive: true);
+      await Process.start('explorer.exe', [
+        _projectStore.directory.path,
+      ], mode: ProcessStartMode.detached);
+    } on FileSystemException catch (error) {
+      _showProjectError(error);
+    } on ProcessException catch (error) {
+      _showProjectError(error);
+    }
+  }
+
+  Future<void> _openRecentProject() async {
+    try {
+      final projects = await _projectStore.recentProjects();
+      if (!mounted) return;
+      final project = await showDialog<File>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Open Recent Project'),
+          content: SizedBox(
+            width: 440,
+            height: 360,
+            child: projects.isEmpty
+                ? const Text(
+                    'No recent projects found.',
+                    key: ValueKey('noProjectsMessage'),
+                  )
+                : ListView(
+                    shrinkWrap: true,
+                    children: [
+                      for (final item in projects)
+                        ListTile(
+                          key: ValueKey(
+                            'project-${ProjectStore.projectFileName(item)}',
+                          ),
+                          leading: const Icon(Icons.code),
+                          title: Text(ProjectStore.projectFileName(item)),
+                          onTap: () => Navigator.pop(context, item),
+                        ),
+                    ],
+                  ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Close'),
+            ),
+          ],
+        ),
+      );
+      if (project == null) return;
+      final source = await project.readAsString();
+      if (!mounted) return;
+      if (!await _confirmCanReplaceSource() || !mounted) return;
+      _setCurrentProject(project, source);
+      await _projectStore.recordRecent(project);
+    } on FileSystemException catch (error) {
+      _showProjectError(error);
+    } on FormatException catch (error) {
+      _showProjectError(error);
+    }
+  }
+
+  void _setCurrentProject(File project, String source) {
+    _savedSource = source;
+    _controller.text = source;
+    setState(() {
+      _activeProjectFile = project;
+      _activeProjectName = ProjectStore.projectName(project);
+      _isDirty = false;
+    });
+  }
+
+  bool _sameFilePath(File first, File second) {
+    final firstPath = first.absolute.path;
+    final secondPath = second.absolute.path;
+    return Platform.isWindows
+        ? firstPath.toLowerCase() == secondPath.toLowerCase()
+        : firstPath == secondPath;
+  }
+
+  Future<bool> _saveCurrentProject() async {
+    final activeProject = _activeProjectFile;
+    if (activeProject == null) return _saveProjectAs();
+    try {
+      final isManagedProject = _projectStore.isManagedProject(activeProject);
+      final project = isManagedProject
+          ? await _projectStore.saveProject(
+              _activeProjectName!,
+              _controller.text,
+              overwrite: true,
+            )
+          : activeProject;
+      if (!isManagedProject) {
+        await project.writeAsString(_controller.text, flush: true);
+      }
+      if (!mounted) return false;
+      _savedSource = _controller.text;
+      setState(() {
+        _activeProjectFile = project;
+        _activeProjectName = ProjectStore.projectName(project);
+        _isDirty = false;
+      });
+      return true;
+    } on FileSystemException catch (error) {
+      _showProjectError(error);
+      return false;
+    } on FormatException catch (error) {
+      _showProjectError(error);
+      return false;
+    }
+  }
+
+  Future<bool> _saveProjectAs() async {
+    final initialName = _activeProjectName ?? '';
+    final name = await _promptForProjectName(initialName: initialName);
+    if (!mounted || name == null) return false;
+
+    try {
+      final projects = await _projectStore.listProjects();
+      if (!mounted) return false;
+      final existing = projects.where(
+        (project) =>
+            ProjectStore.projectFileName(project).toLowerCase() ==
+            '$name.s'.toLowerCase(),
+      );
+      final existingProject = existing.isEmpty ? null : existing.first;
+      final activeProject = _activeProjectFile;
+      final isCurrentProject =
+          existingProject != null &&
+          activeProject != null &&
+          _sameFilePath(existingProject, activeProject);
+      if (existing.isNotEmpty && !isCurrentProject) {
+        final overwrite = await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text('Replace project?'),
+            content: Text('$name.s already exists. Replace it?'),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: const Text('Replace'),
+              ),
+            ],
+          ),
+        );
+        if (!mounted) return false;
+        if (overwrite != true) return false;
+      }
+
+      final project = await _projectStore.saveProject(
+        name,
+        _controller.text,
+        overwrite: existingProject != null,
+      );
+      if (!mounted) return false;
+      _savedSource = _controller.text;
+      setState(() {
+        _activeProjectFile = project;
+        _activeProjectName = ProjectStore.projectName(project);
+        _isDirty = false;
+      });
+      return true;
+    } on FileSystemException catch (error) {
+      _showProjectError(error);
+      return false;
+    } on ProjectAlreadyExistsException catch (error) {
+      _showProjectError(error);
+      return false;
+    } on FormatException catch (error) {
+      _showProjectError(error);
+      return false;
+    }
   }
 
   Future<void> _runSource() async {
@@ -201,14 +578,107 @@ class _EditorScreenState extends State<EditorScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final appBarActionStyle = TextButton.styleFrom(
+      foregroundColor: _text,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
+    );
+
     return Scaffold(
       appBar: AppBar(
         title: const Text('M64Engine'),
         actions: [
+          PopupMenuButton<_ProjectAction>(
+            key: const ValueKey('projectMenuButton'),
+            tooltip: 'Project',
+            icon: const Icon(Icons.more_vert),
+            style: appBarActionStyle,
+            onSelected: (action) {
+              switch (action) {
+                case _ProjectAction.newProject:
+                  unawaited(_createNewProject());
+                  break;
+                case _ProjectAction.openProject:
+                  unawaited(_openFromExplorer());
+                  break;
+                case _ProjectAction.openRecent:
+                  unawaited(_openRecentProject());
+                  break;
+                case _ProjectAction.revealProjectsFolder:
+                  unawaited(_revealProjectsInExplorer());
+                  break;
+                case _ProjectAction.save:
+                  unawaited(_saveCurrentProject());
+                  break;
+                case _ProjectAction.saveAs:
+                  unawaited(_saveProjectAs());
+                  break;
+              }
+            },
+            itemBuilder: (context) => const [
+              PopupMenuItem(
+                key: ValueKey('newProjectMenuItem'),
+                value: _ProjectAction.newProject,
+                child: ListTile(
+                  leading: Icon(Icons.note_add),
+                  title: Text('New Project'),
+                  contentPadding: EdgeInsets.zero,
+                ),
+              ),
+              PopupMenuItem(
+                key: ValueKey('openProjectMenuItem'),
+                value: _ProjectAction.openProject,
+                child: ListTile(
+                  leading: Icon(Icons.folder_open),
+                  title: Text('Open Project'),
+                  contentPadding: EdgeInsets.zero,
+                ),
+              ),
+              PopupMenuItem(
+                key: ValueKey('openRecentMenuItem'),
+                value: _ProjectAction.openRecent,
+                child: ListTile(
+                  leading: Icon(Icons.history),
+                  title: Text('Open Recent'),
+                  contentPadding: EdgeInsets.zero,
+                ),
+              ),
+              PopupMenuDivider(),
+              PopupMenuItem(
+                key: ValueKey('revealProjectsFolderMenuItem'),
+                value: _ProjectAction.revealProjectsFolder,
+                child: ListTile(
+                  leading: Icon(Icons.folder_open_outlined),
+                  title: Text('Show MyProjects in File Explorer'),
+                  contentPadding: EdgeInsets.zero,
+                ),
+              ),
+              PopupMenuDivider(),
+              PopupMenuItem(
+                key: ValueKey('saveProjectMenuItem'),
+                value: _ProjectAction.save,
+                child: ListTile(
+                  leading: Icon(Icons.save),
+                  title: Text('Save'),
+                  contentPadding: EdgeInsets.zero,
+                ),
+              ),
+              PopupMenuItem(
+                key: ValueKey('saveProjectAsMenuItem'),
+                value: _ProjectAction.saveAs,
+                child: ListTile(
+                  leading: Icon(Icons.save_as),
+                  title: Text('Save As'),
+                  contentPadding: EdgeInsets.zero,
+                ),
+              ),
+            ],
+          ),
           Padding(
             padding: const EdgeInsets.only(right: 12),
             child: TextButton.icon(
               key: const ValueKey('runProgramButton'),
+              style: appBarActionStyle,
               onPressed: _isStarting || _isStopping
                   ? null
                   : _isRunning
@@ -244,7 +714,12 @@ class _EditorScreenState extends State<EditorScreen> {
       ),
       body: LayoutBuilder(
         builder: (context, constraints) {
-          final editor = _EditorPane(controller: _controller);
+          final editor = _EditorPane(
+            controller: _controller,
+            title: _activeProjectFile == null
+                ? 'Code'
+                : ProjectStore.projectFileName(_activeProjectFile!),
+          );
           final canvasOrTerminal = _Pane(
             header: _PanelTabs(
               selectedTab: _selectedTab,
@@ -305,14 +780,15 @@ class _EditorScreenState extends State<EditorScreen> {
 }
 
 class _EditorPane extends StatelessWidget {
-  const _EditorPane({required this.controller});
+  const _EditorPane({required this.controller, required this.title});
 
   final CodeLineEditingController controller;
+  final String title;
 
   @override
   Widget build(BuildContext context) {
     return _Pane(
-      title: 'Code',
+      title: title,
       child: CodeEditor(
         controller: controller,
         autofocus: false,
@@ -1163,6 +1639,8 @@ class _Pane extends StatelessWidget {
               header ??
               Text(
                 title ?? '',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
                 style: const TextStyle(color: _muted, fontSize: 13),
               ),
         ),

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:m64_engine/main.dart';
 import 'package:m64_engine/M64_language.dart';
@@ -140,7 +141,17 @@ void main() {
       findsOneWidget,
     );
     expect(find.byKey(const ValueKey('runProgramButton')), findsOneWidget);
+    expect(find.byKey(const ValueKey('projectMenuButton')), findsOneWidget);
     expect(find.text('Compile'), findsNothing);
+
+    await tester.tap(find.byKey(const ValueKey('projectMenuButton')));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('revealProjectsFolderMenuItem')),
+      findsOneWidget,
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
 
     final editor = tester.widget<CodeEditor>(find.byType(CodeEditor));
     expect(editor.controller?.text, isEmpty);
