@@ -1,4 +1,5 @@
 # M64Engine
+<img width="136*2" height="100*2" alt="M64Engine_Logo" src="https://github.com/user-attachments/assets/884befd7-85b0-49fa-b445-eef88c77088f"/>
 
 M64Engine is a Windows desktop workspace for writing and exploring MIPS64
 assembly programs with the bundled WinMIPS64 simulator.
@@ -173,8 +174,3 @@ attribution notices are included alongside the components:
   `assets/winmips64/NOTICE.txt`. Its source is in `third_party/WinMIPS64/`.
 - EduMIPS64: GNU General Public License v2; see
   `assets/edumips64/LICENSE.txt` and `assets/edumips64/NOTICE.txt`.
-
-The repository does not currently include a top-level license for M64Engine's
-own code. Add one before publishing if you want to specify how others may use,
-modify, and redistribute that code. Third-party components remain subject to
-their own licenses.
