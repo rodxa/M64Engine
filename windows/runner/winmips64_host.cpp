@@ -1,9 +1,12 @@
 #include "winmips64_host.h"
 
 #include <filesystem>
+#include <cstdint>
 #include <string>
 #include <utility>
 #include <vector>
+
+#include "../../third_party/WinMIPS64/key_state_message.h"
 
 namespace {
 
@@ -221,6 +224,39 @@ bool WinMips64Host::SendInput(const std::wstring& text,
     }
   }
 
+  return true;
+}
+
+bool WinMips64Host::SendCharacterState(const std::wstring& character,
+                                       bool is_down, std::string* error) {
+  if (io_view_window_ == nullptr || !IsWindow(io_view_window_)) {
+    *error = "The WinMIPS64 terminal view is unavailable.";
+    return false;
+  }
+  uint32_t character_code = 0;
+  if (character.size() == 1 &&
+      (character[0] == L'\b' || character[0] == L'\t' ||
+       character[0] == L'\r' ||
+       character[0] >= 0x20) &&
+      !(character[0] >= 0xD800 && character[0] <= 0xDFFF)) {
+    character_code = static_cast<uint32_t>(character[0]);
+  } else if (character.size() == 2 && character[0] >= 0xD800 &&
+             character[0] <= 0xDBFF && character[1] >= 0xDC00 &&
+             character[1] <= 0xDFFF) {
+    character_code =
+        0x10000 + ((static_cast<uint32_t>(character[0]) - 0xD800) << 10) +
+        (static_cast<uint32_t>(character[1]) - 0xDC00);
+  } else {
+    *error = "A single Unicode character is required.";
+    return false;
+  }
+
+  if (!PostMessageW(io_view_window_, kWinMips64CharacterStateMessage,
+                    static_cast<WPARAM>(character_code),
+                    static_cast<LPARAM>(is_down))) {
+    *error = "Could not update character state in the WinMIPS64 simulator.";
+    return false;
+  }
   return true;
 }
 

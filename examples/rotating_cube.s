@@ -28,7 +28,7 @@ main:
     j render
 
 game:
-    daddi r1, r0, 9
+    daddi r1, r0, 10
     sd r1, (r30)
     ld r2, 8(r30)
 
@@ -45,33 +45,33 @@ game:
 yaw_left:
     daddi r16, r0, matrix
     daddi r17, r0, matrix+48
-    daddi r18, r0, -872
+    daddi r18, r0, -87
     jal rotate_rows
     j render
 
 yaw_right:
     daddi r16, r0, matrix
     daddi r17, r0, matrix+48
-    daddi r18, r0, 872
+    daddi r18, r0, 87
     jal rotate_rows
     j render
 
 pitch_up:
     daddi r16, r0, matrix+24
     daddi r17, r0, matrix+48
-    daddi r18, r0, -872
+    daddi r18, r0, -87
     jal rotate_rows
     j render
 
 pitch_down:
     daddi r16, r0, matrix+24
     daddi r17, r0, matrix+48
-    daddi r18, r0, 872
+    daddi r18, r0, 87
     jal rotate_rows
     j render
 
 rotate_rows:
-    daddi r19, r0, 9962
+    daddi r19, r0, 9996
     daddi r10, r0, 10000
     daddi r11, r0, 3
 
@@ -211,6 +211,8 @@ faces_sorted:
     daddu r16, r0, r26
     daddu r18, r0, r27
     jal copy_face
+    daddi r1, r0, 11
+    sd r1, (r30)
     j game
 
 copy_face:

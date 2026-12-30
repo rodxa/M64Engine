@@ -10,6 +10,8 @@
 #endif // _MSC_VER >= 1000
 
 #include "utils.h"
+#include <deque>
+#include <map>
 #include <string>
 
 
@@ -110,6 +112,8 @@ public:
 	void AppendTerminalError(const CString& message);
 	void PublishTerminal();
 	void PublishSimulatorState(BOOL force = FALSE);
+	void QueueKeyboardInput(WORD32 input);
+	void SetKeyboardKeyState(WORD32 key, BOOL is_down);
 	CString published_terminal;
 	std::string published_simulator_state;
 	ULONGLONG last_simulator_state_publish = 0;
@@ -127,6 +131,9 @@ protected:
 	void check_stalls(int,char *,int,char *);
 	void update_history(pipeline *,processor *,RESULT *);
 	int update_io(processor *);
+	std::deque<WORD32> keyboard_input_queue;
+	std::map<WORD32, WORD32> keyboard_held_inputs;
+	WORD32 last_keyboard_input = 0;
 
 // Generated message map functions
 protected:

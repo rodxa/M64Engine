@@ -70,6 +70,7 @@ class _EditorScreenState extends State<EditorScreen> {
   final ScrollController _terminalScrollController = ScrollController();
   final FocusNode _terminalFocusNode = FocusNode();
   final FocusNode _canvasFocusNode = FocusNode();
+  final Map<PhysicalKeyboardKey, String> _heldCanvasCharacters = {};
   final ValueNotifier<SimulatorSnapshot?> _simulatorSnapshot =
       ValueNotifier<SimulatorSnapshot?>(null);
   final ValueNotifier<String> _terminalOutput = ValueNotifier<String>(
@@ -91,6 +92,7 @@ class _EditorScreenState extends State<EditorScreen> {
   @override
   void initState() {
     super.initState();
+    _canvasFocusNode.addListener(_handleCanvasFocusChange);
     _projectStore = ProjectStore.forExecutableDirectory();
     _controller = CodeLineEditingController.fromText('');
     _controller.addListener(_handleEditorChanged);
@@ -98,6 +100,7 @@ class _EditorScreenState extends State<EditorScreen> {
 
   @override
   void dispose() {
+    _canvasFocusNode.removeListener(_handleCanvasFocusChange);
     unawaited(_simulatorUpdateSubscription?.cancel() ?? Future<void>.value());
     if (_isRunning || _isStarting) {
       unawaited(simulator.stopWinMips64());
@@ -469,6 +472,7 @@ class _EditorScreenState extends State<EditorScreen> {
 
   Future<void> _runSource() async {
     if (_isRunning || _isStarting || _isStopping) return;
+    _heldCanvasCharacters.clear();
     _terminalOutput.value = 'Starting WinMIPS64...';
     _simulatorSnapshot.value = null;
     setState(() {
@@ -505,6 +509,7 @@ class _EditorScreenState extends State<EditorScreen> {
 
   Future<void> _stopSource() async {
     if (!_isRunning || _isStopping) return;
+    _heldCanvasCharacters.clear();
     setState(() => _isStopping = true);
     final CompilationResult result = await simulator.stopWinMips64();
     if (result.success) {
@@ -575,28 +580,68 @@ class _EditorScreenState extends State<EditorScreen> {
   }
 
   KeyEventResult _handleCanvasKeyEvent(FocusNode node, KeyEvent event) {
-    if (!_isRunning ||
-        _isStopping ||
-        (event is! KeyDownEvent && event is! KeyRepeatEvent)) {
+    if (!_isRunning || _isStopping) {
       return KeyEventResult.ignored;
     }
 
-    final input = switch (event.logicalKey) {
-      LogicalKeyboardKey.keyW => 'w',
-      LogicalKeyboardKey.keyA => 'a',
-      LogicalKeyboardKey.keyS => 's',
-      LogicalKeyboardKey.keyD => 'd',
-      _ => null,
-    };
-    if (input == null) return KeyEventResult.ignored;
-    _queueSimulatorInput(input);
+    if (event is KeyUpEvent) {
+      final character = _heldCanvasCharacters.remove(event.physicalKey);
+      if (character == null) return KeyEventResult.ignored;
+      _queueSimulatorCharacterState(character, false);
+      return KeyEventResult.handled;
+    }
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+
+    final character =
+        _heldCanvasCharacters[event.physicalKey] ?? _canvasCharacter(event);
+    if (character == null) return KeyEventResult.ignored;
+    if (!_heldCanvasCharacters.containsKey(event.physicalKey)) {
+      _heldCanvasCharacters[event.physicalKey] = character;
+      _queueSimulatorCharacterState(character, true);
+    }
     return KeyEventResult.handled;
   }
 
+  String? _canvasCharacter(KeyEvent event) {
+    if (event.logicalKey == LogicalKeyboardKey.enter ||
+        event.logicalKey == LogicalKeyboardKey.numpadEnter) {
+      return '\r';
+    }
+    if (event.logicalKey == LogicalKeyboardKey.backspace) return '\b';
+    if (event.logicalKey == LogicalKeyboardKey.tab) return '\t';
+    final character = event.character;
+    if (character == null || character.runes.length != 1) return null;
+    final rune = character.runes.single;
+    if (rune < 0x20 && rune != 8 && rune != 9 && rune != 13) return null;
+    return character;
+  }
+
+  void _handleCanvasFocusChange() {
+    if (_canvasFocusNode.hasFocus) return;
+    final heldCharacters = _heldCanvasCharacters.values.toList();
+    _heldCanvasCharacters.clear();
+    if (!_isRunning || _isStopping) return;
+    for (final character in heldCharacters) {
+      _queueSimulatorCharacterState(character, false);
+    }
+  }
+
+  void _queueSimulatorCharacterState(String character, bool isDown) {
+    _queueSimulatorAction(
+      () => simulator.sendWinMips64CharacterState(character, isDown),
+    );
+  }
+
   void _queueSimulatorInput(String input) {
+    _queueSimulatorAction(() => simulator.sendWinMips64Input(input));
+  }
+
+  void _queueSimulatorAction(Future<CompilationResult> Function() sendInput) {
     _terminalInputQueue = _terminalInputQueue.then((_) async {
       if (!mounted || !_isRunning || _isStopping) return;
-      final result = await simulator.sendWinMips64Input(input);
+      final result = await sendInput();
       if (!mounted) return;
       setState(() => _terminalError = result.success ? null : result.output);
     });

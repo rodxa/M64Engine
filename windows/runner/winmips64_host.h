@@ -19,6 +19,8 @@ class WinMips64Host {
              const std::wstring& source_path, HWND terminal_window,
              std::string* error);
   bool SendInput(const std::wstring& text, std::string* error);
+  bool SendCharacterState(const std::wstring& character, bool is_down,
+                         std::string* error);
   std::string TakeTerminalUpdate();
   void Stop();
 

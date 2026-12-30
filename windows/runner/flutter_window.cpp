@@ -126,6 +126,37 @@ bool FlutterWindow::OnCreate() {
           return;
         }
 
+        if (call.method_name() == "sendCharacterState") {
+          const auto* arguments =
+              std::get_if<flutter::EncodableMap>(call.arguments());
+          std::string character;
+          bool is_down = false;
+          if (arguments == nullptr ||
+              !GetStringArgument(*arguments, "character", &character)) {
+            result->Error("invalid_arguments",
+                          "A simulator character is required.");
+            return;
+          }
+          const auto is_down_value =
+              arguments->find(flutter::EncodableValue("isDown"));
+          if (is_down_value == arguments->end() ||
+              !std::holds_alternative<bool>(is_down_value->second)) {
+            result->Error("invalid_arguments",
+                          "A simulator character state is required.");
+            return;
+          }
+          is_down = std::get<bool>(is_down_value->second);
+
+          std::string error;
+          if (!winmips64_host_->SendCharacterState(Utf8ToWide(character),
+                                                   is_down, &error)) {
+            result->Error("winmips64_character_state_failed", error);
+            return;
+          }
+          result->Success(flutter::EncodableValue(true));
+          return;
+        }
+
         if (call.method_name() == "stop") {
           winmips64_host_->Stop();
           DiscardTerminalUpdates(GetHandle());

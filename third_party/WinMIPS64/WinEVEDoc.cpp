@@ -371,6 +371,9 @@ CWinEVEDoc::~CWinEVEDoc()
 
 void CWinEVEDoc::clear()
 {
+	keyboard_input_queue.clear();
+	keyboard_held_inputs.clear();
+	last_keyboard_input=0;
 	cycles=instructions=loads=stores=branch_taken_stalls=branch_misprediction_stalls=0;
 	raw_stalls=waw_stalls=war_stalls=structural_stalls=0;
 	codeptr = 0;
@@ -969,6 +972,28 @@ int CWinEVEDoc::update_io(processor *cpu)
 		cpu->keyboard=2;
 		status=1;
 		break;
+	case (WORD32)10:
+		cpu->keyboard=3;
+		fp.u=0;
+		if (!keyboard_input_queue.empty())
+		{
+			fp.u=keyboard_input_queue.front();
+			keyboard_input_queue.pop_front();
+		}
+		else if (!keyboard_held_inputs.empty())
+		{
+			std::map<WORD32, WORD32>::iterator held_input =
+				keyboard_held_inputs.upper_bound(last_keyboard_input);
+			if (held_input==keyboard_held_inputs.end())
+				held_input=keyboard_held_inputs.begin();
+			fp.u=held_input->first;
+			last_keyboard_input=held_input->first;
+		}
+		*(WORD64 *)&cpu->mm[8]=fp.u;
+		break;
+	case (WORD32)11:
+		Sleep(16);
+		break;
 	default:
 		break;
 	}
@@ -993,6 +1018,30 @@ int CWinEVEDoc::update_io(processor *cpu)
 
 	*(WORD32 *)&cpu->mm[0]=0;
 	return status;
+}
+
+void CWinEVEDoc::QueueKeyboardInput(WORD32 input)
+{
+	const size_t max_queued_inputs=64;
+	if (keyboard_input_queue.size()<max_queued_inputs)
+		keyboard_input_queue.push_back(input);
+}
+
+void CWinEVEDoc::SetKeyboardKeyState(WORD32 key, BOOL is_down)
+{
+	if (is_down)
+		++keyboard_held_inputs[key];
+	else
+	{
+		std::map<WORD32, WORD32>::iterator held_input =
+			keyboard_held_inputs.find(key);
+		if (held_input==keyboard_held_inputs.end())
+			return;
+		if (held_input->second>1)
+			--held_input->second;
+		else
+			keyboard_held_inputs.erase(held_input);
+	}
 }
 
 void CWinEVEDoc::update_history(pipeline *pipe,processor *cpu,RESULT *result)

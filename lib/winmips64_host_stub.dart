@@ -18,6 +18,16 @@ Future<CompilationResult> sendWinMips64Input(String text) async {
   );
 }
 
+Future<CompilationResult> sendWinMips64CharacterState(
+  String character,
+  bool isDown,
+) async {
+  return const CompilationResult(
+    success: false,
+    output: 'WinMIPS64 is only available in the Windows desktop app.',
+  );
+}
+
 Future<CompilationResult> stopWinMips64() async {
   return const CompilationResult(success: true, output: 'WinMIPS64 stopped.');
 }

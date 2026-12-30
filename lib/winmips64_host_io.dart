@@ -147,6 +147,43 @@ Future<CompilationResult> sendWinMips64Input(String text) async {
   }
 }
 
+Future<CompilationResult> sendWinMips64CharacterState(
+  String character,
+  bool isDown,
+) async {
+  if (!Platform.isWindows) {
+    return const CompilationResult(
+      success: false,
+      output: 'WinMIPS64 is only available in the Windows desktop app.',
+    );
+  }
+  if (_workingDirectory == null) {
+    return const CompilationResult(
+      success: false,
+      output: 'WinMIPS64 is not running.',
+    );
+  }
+  try {
+    await _winMipsChannel.invokeMethod<void>('sendCharacterState', {
+      'character': character,
+      'isDown': isDown,
+    });
+    return const CompilationResult(success: true, output: '');
+  } on PlatformException catch (error) {
+    return CompilationResult(
+      success: false,
+      output:
+          'Could not update simulator character state: ${error.message ?? error.code}',
+    );
+  } on MissingPluginException {
+    return const CompilationResult(
+      success: false,
+      output:
+          'The WinMIPS64 window host is unavailable. Rebuild the Windows desktop app.',
+    );
+  }
+}
+
 Future<CompilationResult> stopWinMips64() async {
   final workingDirectory = _workingDirectory;
   try {

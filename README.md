@@ -59,68 +59,28 @@ record starts immediately after the previous record's words.
 
 ## Keyboard-controlled example
 
-When the Canvas tab is focused, M64Engine forwards `W`, `A`, `S`, and `D`
-keypresses to WinMIPS64. The program must request a character using MMIO
-function `9` at `0x10000`; the character is returned at `0x10008`. This example
-moves a triangle four pixels per keypress:
+When the Canvas tab is focused, M64Engine forwards characters to WinMIPS64.
+Use [examples/keyboard_triangle.s](./examples/keyboard_triangle.s) to see
+non-blocking input in action: hold **I/J/K/L** to move the triangle. The
+assembly checks the character values returned by MMIO function `10`, so you
+can change those comparisons to bind any characters you want. Function `11`
+paces its frame loop while still polling for input.
 
-```asm
-.data
-.org 0x200
-scene: .word 2, 0xFFFF0000, 160, 120, 0, 1000, 1000, -20, -15, 20, -15, 0, 25
-.word 0
+For continuously updating programs, MMIO function `10` at `0x10000` polls
+without blocking: it returns a held character or a queued character at `0x10008`,
+or `0` when no key is waiting. Function `11` waits about 16 ms, which can be
+used to pace a game loop instead of letting it run as fast as the simulator
+allows.
 
-.text
-main:
-    daddi r10, r0, 160
-    daddi r11, r0, 120
-    lui r4, 1
+## Pong example
 
-game:
-    daddi r1, r0, 9
-    sd r1, (r4)
-    ld r2, 8(r4)
-
-    daddi r3, r0, 119
-    beq r2, r3, move_up
-    nop
-    daddi r3, r0, 115
-    beq r2, r3, move_down
-    nop
-    daddi r3, r0, 97
-    beq r2, r3, move_left
-    nop
-    daddi r3, r0, 100
-    beq r2, r3, move_right
-    nop
-    j draw
-    nop
-
-move_up:
-    daddi r11, r11, -4
-    j draw
-    nop
-move_down:
-    daddi r11, r11, 4
-    j draw
-    nop
-move_left:
-    daddi r10, r10, -4
-    j draw
-    nop
-move_right:
-    daddi r10, r10, 4
-
-draw:
-    sd r10, scene+16(r0)
-    sd r11, scene+24(r0)
-    j game
-    nop
-```
-
-Run the program, select Canvas, then press WASD. The keyboard read pauses the
-simulator until a key arrives; each key updates the triangle's position in
-memory, and the Canvas applies the transform.
+Open [examples/pong.s](./examples/pong.s), run it, and select the **Canvas**
+tab. Press **W** and **S** to move the left paddle. The right paddle follows
+the ball, which bounces off the top and bottom edges and changes direction
+when it hits a paddle. The ball keeps moving at about 60 frames per second.
+Holding **W/S** moves the player paddle smoothly without waiting for the
+operating system's key-repeat delay. Scores are tracked in `playerScore` and
+`computerScore`; inspect those values in the **Data** tab.
 
 ## Rotating cube example
 
@@ -128,10 +88,10 @@ To try a 3D-projected cube, open [examples/rotating_cube.s](./examples/rotating_
 in M64Engine, click **Run Program**, then select the **Canvas** tab. The Canvas
 receives keyboard input while it is selected:
 
-- **A/D** rotate around the cube's vertical axis.
-- **W/S** rotate around its horizontal axis.
-- Each keypress rotates by about 5 degrees. Holding a key repeats steps using
-  your operating system's keyboard repeat rate.
+- Hold **A/D** to rotate around the cube's vertical axis.
+- Hold **W/S** to rotate around its horizontal axis.
+- Rotation updates continuously while a key is held, without waiting for your
+  operating system's keyboard repeat delay.
 - Click **Stop Program** to end the input loop.
 
 The assembly applies fixed-point 3D rotations, projects the vertices onto the

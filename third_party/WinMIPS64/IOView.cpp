@@ -5,6 +5,7 @@
 #include "wineve.h"
 #include "IOView.h"
 #include "MainFrm.h"
+#include "key_state_message.h"
 
 #ifdef _DEBUG
 #define new DEBUG_NEW
@@ -34,6 +35,10 @@ CIOView::~CIOView()
 BEGIN_MESSAGE_MAP(CIOView, CScrollView)
 	//{{AFX_MSG_MAP(CIOView)
 	ON_WM_CHAR()
+	ON_WM_KEYDOWN()
+	ON_WM_KEYUP()
+	ON_WM_KILLFOCUS()
+	ON_MESSAGE(kWinMips64CharacterStateMessage, OnCharacterState)
 	ON_WM_SETFOCUS()
 	//}}AFX_MSG_MAP
 END_MESSAGE_MAP()
@@ -332,6 +337,10 @@ void CIOView::OnChar(UINT nChar, UINT nRepCnt, UINT nFlags)
 		pStatus->SetPaneText(0,"Ready");
 		if (pDoc->restart) OnCommand(ID_EXECUTE_RUNTO,0);
 	}
+	else if (pDoc->cpu.keyboard==3)
+	{
+		pDoc->QueueKeyboardInput(nChar);
+	}
 
 	if (pDoc->cpu.keyboard==1)
 	{
@@ -393,6 +402,60 @@ void CIOView::OnChar(UINT nChar, UINT nRepCnt, UINT nFlags)
 
 	CScrollView::OnChar(nChar, nRepCnt, nFlags);
 	pDoc->PublishTerminal();
+}
+
+void CIOView::OnKeyDown(UINT nChar, UINT nRepCnt, UINT nFlags)
+{
+	CWinEVEDoc* pDoc=GetDocument();
+	if (pDoc->cpu.keyboard==3 &&
+		(nChar=='W' || nChar=='w' || nChar=='A' || nChar=='a' ||
+		 nChar=='S' || nChar=='s' || nChar=='D' || nChar=='d') &&
+		!(nFlags&0x4000))
+	{
+		pDoc->SetKeyboardKeyState(nChar,TRUE);
+		if (nChar=='W' || nChar=='w')
+			pDoc->QueueKeyboardInput('w');
+		else if (nChar=='A' || nChar=='a')
+			pDoc->QueueKeyboardInput('a');
+		else if (nChar=='S' || nChar=='s')
+			pDoc->QueueKeyboardInput('s');
+		else
+			pDoc->QueueKeyboardInput('d');
+		return;
+	}
+
+	CScrollView::OnKeyDown(nChar,nRepCnt,nFlags);
+}
+
+void CIOView::OnKeyUp(UINT nChar, UINT nRepCnt, UINT nFlags)
+{
+	GetDocument()->SetKeyboardKeyState(nChar,FALSE);
+	CScrollView::OnKeyUp(nChar,nRepCnt,nFlags);
+}
+
+void CIOView::OnKillFocus(CWnd* pNewWnd)
+{
+	GetDocument()->SetKeyboardKeyState('W',FALSE);
+	GetDocument()->SetKeyboardKeyState('A',FALSE);
+	GetDocument()->SetKeyboardKeyState('S',FALSE);
+	GetDocument()->SetKeyboardKeyState('D',FALSE);
+	CScrollView::OnKillFocus(pNewWnd);
+}
+
+LRESULT CIOView::OnCharacterState(WPARAM character, LPARAM is_down)
+{
+	const WORD32 input=static_cast<WORD32>(character);
+	CWinEVEDoc* pDoc=GetDocument();
+	if (is_down && (pDoc->cpu.keyboard==1 || pDoc->cpu.keyboard==2))
+	{
+		OnChar(static_cast<UINT>(input),1,0);
+		return 0;
+	}
+
+	pDoc->SetKeyboardKeyState(input,is_down!=0);
+	if (is_down)
+		pDoc->QueueKeyboardInput(input);
+	return 0;
 }
 
 void CIOView::OnSetFocus(CWnd* pOldWnd) 
