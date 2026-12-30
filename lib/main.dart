@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:re_editor/re_editor.dart';
 
 import 'compile_result.dart';
+import 'canvas_graphics.dart';
 import 'project_store.dart';
 import 'winmips64_host_stub.dart'
     if (dart.library.io) 'winmips64_host_io.dart'
@@ -68,6 +69,7 @@ class _EditorScreenState extends State<EditorScreen> {
   late final ProjectStore _projectStore;
   final ScrollController _terminalScrollController = ScrollController();
   final FocusNode _terminalFocusNode = FocusNode();
+  final FocusNode _canvasFocusNode = FocusNode();
   final ValueNotifier<SimulatorSnapshot?> _simulatorSnapshot =
       ValueNotifier<SimulatorSnapshot?>(null);
   final ValueNotifier<String> _terminalOutput = ValueNotifier<String>(
@@ -102,6 +104,7 @@ class _EditorScreenState extends State<EditorScreen> {
     }
     _terminalScrollController.dispose();
     _terminalFocusNode.dispose();
+    _canvasFocusNode.dispose();
     _simulatorSnapshot.dispose();
     _terminalOutput.dispose();
     _controller.removeListener(_handleEditorChanged);
@@ -568,11 +571,44 @@ class _EditorScreenState extends State<EditorScreen> {
 
     final inputCharacter = input;
     if (inputCharacter == null) return;
+    _queueSimulatorInput(inputCharacter);
+  }
+
+  KeyEventResult _handleCanvasKeyEvent(FocusNode node, KeyEvent event) {
+    if (!_isRunning ||
+        _isStopping ||
+        (event is! KeyDownEvent && event is! KeyRepeatEvent)) {
+      return KeyEventResult.ignored;
+    }
+
+    final input = switch (event.logicalKey) {
+      LogicalKeyboardKey.keyW => 'w',
+      LogicalKeyboardKey.keyA => 'a',
+      LogicalKeyboardKey.keyS => 's',
+      LogicalKeyboardKey.keyD => 'd',
+      _ => null,
+    };
+    if (input == null) return KeyEventResult.ignored;
+    _queueSimulatorInput(input);
+    return KeyEventResult.handled;
+  }
+
+  void _queueSimulatorInput(String input) {
     _terminalInputQueue = _terminalInputQueue.then((_) async {
       if (!mounted || !_isRunning || _isStopping) return;
-      final result = await simulator.sendWinMips64Input(inputCharacter);
+      final result = await simulator.sendWinMips64Input(input);
       if (!mounted) return;
       setState(() => _terminalError = result.success ? null : result.output);
+    });
+  }
+
+  void _selectPanelTab(_RightPanelTab selectedTab) {
+    setState(() => _selectedTab = selectedTab);
+    if (selectedTab != _RightPanelTab.canvas) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _selectedTab == _RightPanelTab.canvas) {
+        _canvasFocusNode.requestFocus();
+      }
     });
   }
 
@@ -723,9 +759,7 @@ class _EditorScreenState extends State<EditorScreen> {
           final canvasOrTerminal = _Pane(
             header: _PanelTabs(
               selectedTab: _selectedTab,
-              onSelected: (selectedTab) {
-                setState(() => _selectedTab = selectedTab);
-              },
+              onSelected: _selectPanelTab,
             ),
             child: switch (_selectedTab) {
               _RightPanelTab.terminal => ValueListenableBuilder<String>(
@@ -751,7 +785,13 @@ class _EditorScreenState extends State<EditorScreen> {
               _RightPanelTab.data => _buildSnapshotView(
                 (snapshot) => _DataPane(snapshot: snapshot),
               ),
-              _RightPanelTab.canvas => const _CanvasPane(),
+              _RightPanelTab.canvas => _buildSnapshotView(
+                (snapshot) => Focus(
+                  focusNode: _canvasFocusNode,
+                  onKeyEvent: _handleCanvasKeyEvent,
+                  child: _CanvasPane(snapshot: snapshot),
+                ),
+              ),
             },
           );
 
@@ -825,28 +865,129 @@ class _EditorPane extends StatelessWidget {
 }
 
 class _CanvasPane extends StatelessWidget {
-  const _CanvasPane();
+  const _CanvasPane({required this.snapshot});
+
+  final SimulatorSnapshot? snapshot;
 
   @override
   Widget build(BuildContext context) {
-    return const ColoredBox(
-      color: Color(0xFF181818),
+    var triangles = <CanvasTriangle>[];
+    String? error;
+    try {
+      triangles = snapshot == null
+          ? const []
+          : decodeCanvasTriangles(snapshot!.data);
+    } on FormatException catch (exception) {
+      triangles = const [];
+      error = exception.message;
+    }
+
+    return ColoredBox(
+      color: const Color(0xFF181818),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(
-            padding: EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            child: Text(
-              'Canvas',
-              style: TextStyle(color: _muted, fontSize: 12),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            child: Row(
+              children: [
+                const Text(
+                  'Canvas',
+                  style: TextStyle(color: _muted, fontSize: 12),
+                ),
+                const Spacer(),
+                Flexible(
+                  child: Text(
+                    '${triangles.length} triangles · WASD · 320×240 · 0x200',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.end,
+                    style: const TextStyle(color: _muted, fontSize: 12),
+                  ),
+                ),
+              ],
             ),
           ),
-          Divider(height: 1, color: _border),
-          Expanded(child: SizedBox.expand()),
+          const Divider(height: 1, color: _border),
+          Expanded(
+            child: snapshot == null
+                ? const _SnapshotPlaceholder()
+                : Stack(
+                    children: [
+                      Positioned.fill(
+                        child: CustomPaint(
+                          painter: _GraphicsCanvasPainter(triangles),
+                        ),
+                      ),
+                      if (error != null)
+                        Center(
+                          child: Text(
+                            'Canvas protocol error: $error',
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              color: Color(0xFFFF8A80),
+                              fontSize: 12,
+                            ),
+                          ),
+                        )
+                      else if (triangles.isEmpty)
+                        const Center(
+                          child: Text(
+                            'No triangles in the command buffer.',
+                            style: TextStyle(color: _muted, fontSize: 12),
+                          ),
+                        ),
+                    ],
+                  ),
+          ),
         ],
       ),
     );
   }
+}
+
+class _GraphicsCanvasPainter extends CustomPainter {
+  _GraphicsCanvasPainter(this.triangles);
+
+  final List<CanvasTriangle> triangles;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.drawColor(const Color(0xFF101820), BlendMode.src);
+    final scale = (size.width / canvasWidth).clamp(
+      0.0,
+      size.height / canvasHeight,
+    );
+    final offsetX = (size.width - canvasWidth * scale) / 2;
+    final offsetY = (size.height - canvasHeight * scale) / 2;
+    canvas.save();
+    canvas.translate(offsetX, offsetY);
+    canvas.scale(scale);
+
+    for (final triangle in triangles) {
+      final first = triangle.transformPoint(triangle.x1, triangle.y1);
+      final second = triangle.transformPoint(triangle.x2, triangle.y2);
+      final third = triangle.transformPoint(triangle.x3, triangle.y3);
+      final path = Path()
+        ..moveTo(first.x, first.y)
+        ..lineTo(second.x, second.y)
+        ..lineTo(third.x, third.y)
+        ..close();
+      canvas.drawPath(
+        path,
+        Paint()
+          ..color = Color(triangle.color)
+          ..style = PaintingStyle.fill
+          ..isAntiAlias = true,
+      );
+    }
+
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(_GraphicsCanvasPainter oldDelegate) =>
+      oldDelegate.triangles != triangles;
 }
 
 class _PanelTabs extends StatelessWidget {
