@@ -135,9 +135,10 @@ receives keyboard input while it is selected:
 - Click **Stop Program** to end the input loop.
 
 The assembly applies fixed-point 3D rotations, projects the vertices onto the
-320×240 Canvas, and writes triangle commands to data memory at `0x200`. This
-example draws three colored faces with orthographic projection; it does not
-implement perspective or depth sorting.
+320×240 Canvas, selects the three camera-facing cube sides, and sorts them
+back-to-front with a painter's algorithm before writing triangle commands to
+data memory at `0x200`. The near-isometric orthographic projection does not
+include perspective foreshortening or a per-pixel depth buffer.
 
 Projects created in the app are stored in a `MyProjects` folder beside the
 application executable. You can also open assembly files from another location.
