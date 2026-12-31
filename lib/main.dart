@@ -831,10 +831,13 @@ class _EditorScreenState extends State<EditorScreen> {
                 (snapshot) => _DataPane(snapshot: snapshot),
               ),
               _RightPanelTab.canvas => _buildSnapshotView(
-                (snapshot) => Focus(
-                  focusNode: _canvasFocusNode,
-                  onKeyEvent: _handleCanvasKeyEvent,
-                  child: _CanvasPane(snapshot: snapshot),
+                (snapshot) => Listener(
+                  onPointerDown: (_) => _canvasFocusNode.requestFocus(),
+                  child: Focus(
+                    focusNode: _canvasFocusNode,
+                    onKeyEvent: _handleCanvasKeyEvent,
+                    child: _CanvasPane(snapshot: snapshot),
+                  ),
                 ),
               ),
             },
@@ -1008,6 +1011,8 @@ class _GraphicsCanvasPainter extends CustomPainter {
     canvas.save();
     canvas.translate(offsetX, offsetY);
     canvas.scale(scale);
+    final canvasBounds = Rect.fromLTWH(0, 0, canvasWidth, canvasHeight);
+    canvas.clipRect(canvasBounds);
 
     for (final triangle in triangles) {
       final first = triangle.transformPoint(triangle.x1, triangle.y1);
@@ -1027,6 +1032,13 @@ class _GraphicsCanvasPainter extends CustomPainter {
       );
     }
 
+    canvas.drawRect(
+      canvasBounds.deflate(0.5 / scale),
+      Paint()
+        ..color = Colors.white
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1 / scale,
+    );
     canvas.restore();
   }
 

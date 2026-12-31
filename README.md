@@ -82,6 +82,14 @@ Holding **W/S** moves the player paddle smoothly without waiting for the
 operating system's key-repeat delay. Scores are tracked in `playerScore` and
 `computerScore`; inspect those values in the **Data** tab.
 
+## Space Invaders example
+
+Open [examples/space_invaders.s](./examples/space_invaders.s), run it, and
+select the **Canvas** tab. Hold **A/D** to move and **Space** to shoot. The
+five invaders sweep across the screen and descend at the edges; each hit
+increases `score` in the **Data** tab. The example uses non-blocking character
+polling, so the fleet keeps moving while it checks for input.
+
 ## Rotating cube example
 
 To try a 3D-projected cube, open [examples/rotating_cube.s](./examples/rotating_cube.s)

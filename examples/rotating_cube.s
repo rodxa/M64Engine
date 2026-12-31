@@ -45,33 +45,33 @@ game:
 yaw_left:
     daddi r16, r0, matrix
     daddi r17, r0, matrix+48
-    daddi r18, r0, -87
+    daddi r18, r0, -872
     jal rotate_rows
     j render
 
 yaw_right:
     daddi r16, r0, matrix
     daddi r17, r0, matrix+48
-    daddi r18, r0, 87
+    daddi r18, r0, 872
     jal rotate_rows
     j render
 
 pitch_up:
     daddi r16, r0, matrix+24
     daddi r17, r0, matrix+48
-    daddi r18, r0, -87
+    daddi r18, r0, -872
     jal rotate_rows
     j render
 
 pitch_down:
     daddi r16, r0, matrix+24
     daddi r17, r0, matrix+48
-    daddi r18, r0, 87
+    daddi r18, r0, 872
     jal rotate_rows
     j render
 
 rotate_rows:
-    daddi r19, r0, 9996
+    daddi r19, r0, 9962
     daddi r10, r0, 10000
     daddi r11, r0, 3
 
