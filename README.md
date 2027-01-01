@@ -139,6 +139,9 @@ The bundled simulator starts with 11-bit code and data memory to fit the
 Adjust `walkSpeed` in [first_person.s](./examples/first_person.s) for movement
 units per frame. `turnSpeed` is a fixed-point radian step in ten-thousandths:
 `175` is about 1 degree per frame, while `873` is about 5 degrees.
+
+<img width="1260" height="676" alt="image" src="https://github.com/user-attachments/assets/d507e4de-ff14-4569-9d20-94a08d0a4f5f" />
+
 ## Saved Projects
 Projects created in the app are stored in a `MyProjects` folder beside the
 application executable. You can also open assembly files from another location.
