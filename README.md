@@ -57,6 +57,25 @@ For example, this rotates and moves a green triangle:
 Opcode `1` and opcode `2` records can be mixed in the command list. The next
 record starts immediately after the previous record's words.
 
+Opcode `3` draws non-interactive text at a canvas-space position. Its fixed
+six-word record is:
+
+| Offset | Meaning |
+| --- | --- |
+| 0 | Opcode `3` (text) |
+| 8 | Color |
+| 16, 24 | Position (`x`, `y`) |
+| 32 | Font size in logical pixels (`1`–`128`) |
+| 40 | Address of a null-terminated UTF-8 string |
+
+Put the text in a normal MIPS `.asciiz` string, then store its address in the
+record's final word. For example, use `daddi r1, r0, helloWorld` and
+`sd r1, canvasText+40(r0)` to draw `"hello world"` at `(10, 10)`. Text and
+triangles can be mixed; later commands draw over earlier ones. See
+[examples/canvas_text.s](./examples/canvas_text.s) for an animated bouncing
+text example. The examples display their control hints in 14-pixel text at the
+top-left of the Canvas.
+
 ## Keyboard-controlled example
 
 When the Canvas tab is focused, M64Engine forwards characters to WinMIPS64.
@@ -108,7 +127,7 @@ back-to-front with a painter's algorithm before writing triangle commands to
 data memory at `0x200`. The near-isometric orthographic projection does not
 include perspective foreshortening or a per-pixel depth buffer.
 
-## First-person 3D example (Not Working for Release yet)
+## First-person 3D example
 
 Open [examples/first_person.s](./examples/first_person.s), run it, and focus
 the **Canvas**. Hold **W/S** to move forward/back and **A/D** to strafe. Hold

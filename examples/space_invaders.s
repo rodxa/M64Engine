@@ -12,18 +12,23 @@ shipColor: .word 0xFF55CCFF
 bulletColor: .word 0xFFFFFFFF
 invaderColor: .word 0xFF55FF55
 hiddenColor: .word 0xFF101820
+controlsText: .asciiz "A/D MOVE\nSPACE SHOOT"
 
 .org 0x200
-scene: .space 456
+scene: .space 448
+helpCommand: .word 3, 0xFFFFFFFF, 8, 8, 6, 0
+.word 0
 
 .text
 main:
     lui r30, 1
+    daddi r1, r0, controlsText
+    sd r1, helpCommand+40(r0)
     j renderFrame
 
 game:
     daddi r1, r0, 10
-    sd r1, (r30)
+    sd r1, 0(r30)
     ld r2, 8(r30)
 
     daddi r3, r0, 97
@@ -121,7 +126,7 @@ updateBullet:
     ld r14, bulletX(r0)
 
 checkInvader:
-    ld r4, (r13)
+    ld r4, 0(r13)
     beqz r4, nextInvader
     dsll r9, r12, 5
     ld r10, fleetX(r0)
@@ -132,7 +137,7 @@ checkInvader:
     slt r6, r11, r14
     bnez r6, nextInvader
 
-    sd r0, (r13)
+    sd r0, 0(r13)
     sd r0, bulletActive(r0)
     ld r4, score(r0)
     daddi r4, r4, 1
@@ -183,7 +188,7 @@ drawBullet:
     daddi r13, r0, invaderAlive
 
 drawInvader:
-    ld r4, (r13)
+    ld r4, 0(r13)
     beqz r4, hiddenInvader
     ld r17, invaderColor(r0)
     j drawInvaderShape
@@ -208,14 +213,13 @@ drawInvaderShape:
     slti r4, r12, 5
     bnez r4, drawInvader
 
-    sd r0, (r15)
     daddi r1, r0, 11
-    sd r1, (r30)
+    sd r1, 0(r30)
     j game
 
 writeTriangle:
     daddi r16, r0, 1
-    sd r16, (r15)
+    sd r16, 0(r15)
     sd r17, 8(r15)
     sd r18, 16(r15)
     sd r19, 24(r15)

@@ -1,6 +1,8 @@
 .data
+controlsText: .asciiz "I/J/K/L MOVE"
 .org 0x200
 scene: .word 2, 0xFFFF0000, 160, 120, 0, 1000, 1000, -20, -15, 20, -15, 0, 25
+helpCommand: .word 3, 0xFFFFFFFF, 8, 8, 6, 0
 .word 0
 
 .text
@@ -8,11 +10,13 @@ main:
     daddi r10, r0, 160
     daddi r11, r0, 120
     lui r4, 1
+    daddi r1, r0, controlsText
+    sd r1, helpCommand+40(r0)
     j draw
 
 game:
     daddi r1, r0, 10
-    sd r1, (r4)
+    sd r1, 0(r4)
     ld r2, 8(r4)
 
     daddi r3, r0, 105
@@ -68,5 +72,5 @@ write_scene:
     sd r10, scene+16(r0)
     sd r11, scene+24(r0)
     daddi r1, r0, 11
-    sd r1, (r4)
+    sd r1, 0(r4)
     j game

@@ -1,5 +1,7 @@
 .data
-matrix: .word 10000, 0, 0, 0, 10000, 0, 0, 0, 10000
+matrix: .word 10000, 0, 0
+matrixRow1: .word 0, 10000, 0
+matrixRow2: .word 0, 0, 10000
 vertices: .space 128
 
 face_pos_x: .word 0, 2, 6, 0, 6, 4
@@ -14,22 +16,27 @@ color_y: .word 0xFF55CC55
 color_z: .word 0xFFFF5555
 
 .org 0x200
-face0: .word 1, 0, 0, 0, 0, 0, 0, 0
+face0: .word 1
+face0Color: .word 0, 0, 0, 0, 0, 0, 0
 face1: .word 1, 0, 0, 0, 0, 0, 0, 0
 face2: .word 1, 0, 0, 0, 0, 0, 0, 0
 face3: .word 1, 0, 0, 0, 0, 0, 0, 0
 face4: .word 1, 0, 0, 0, 0, 0, 0, 0
 face5: .word 1, 0, 0, 0, 0, 0, 0, 0
+helpCommand: .word 3, 0xFFFFFFFF, 8, 8, 6, 0
 .word 0
+controlsText: .asciiz "A/D YAW\nW/S PITCH"
 
 .text
 main:
     lui r30, 1
+    daddi r1, r0, controlsText
+    sd r1, helpCommand+40(r0)
     j render
 
 game:
     daddi r1, r0, 10
-    sd r1, (r30)
+    sd r1, 0(r30)
     ld r2, 8(r30)
 
     daddi r3, r0, 97
@@ -44,28 +51,28 @@ game:
 
 yaw_left:
     daddi r16, r0, matrix
-    daddi r17, r0, matrix+48
+    daddi r17, r0, matrixRow2
     daddi r18, r0, -872
     jal rotate_rows
     j render
 
 yaw_right:
     daddi r16, r0, matrix
-    daddi r17, r0, matrix+48
+    daddi r17, r0, matrixRow2
     daddi r18, r0, 872
     jal rotate_rows
     j render
 
 pitch_up:
-    daddi r16, r0, matrix+24
-    daddi r17, r0, matrix+48
+    daddi r16, r0, matrixRow1
+    daddi r17, r0, matrixRow2
     daddi r18, r0, -872
     jal rotate_rows
     j render
 
 pitch_down:
-    daddi r16, r0, matrix+24
-    daddi r17, r0, matrix+48
+    daddi r16, r0, matrixRow1
+    daddi r17, r0, matrixRow2
     daddi r18, r0, 872
     jal rotate_rows
     j render
@@ -76,8 +83,8 @@ rotate_rows:
     daddi r11, r0, 3
 
 rotate_loop:
-    ld r3, (r16)
-    ld r4, (r17)
+    ld r3, 0(r16)
+    ld r4, 0(r17)
     dmul r5, r19, r3
     dmul r6, r18, r4
     daddu r5, r5, r6
@@ -86,8 +93,8 @@ rotate_loop:
     dmul r7, r18, r3
     dsubu r6, r6, r7
     ddiv r6, r6, r10
-    sd r5, (r16)
-    sd r6, (r17)
+    sd r5, 0(r16)
+    sd r6, 0(r17)
     daddi r16, r16, 8
     daddi r17, r17, 8
     daddi r11, r11, -1
@@ -201,7 +208,7 @@ sort_xy:
     daddu r25, r9, r0
 
 faces_sorted:
-    daddi r14, r0, face0+8
+    daddi r14, r0, face0Color
     daddu r16, r0, r20
     daddu r18, r0, r21
     jal copy_face
@@ -212,24 +219,24 @@ faces_sorted:
     daddu r18, r0, r27
     jal copy_face
     daddi r1, r0, 11
-    sd r1, (r30)
+    sd r1, 0(r30)
     j game
 
 copy_face:
     daddi r12, r0, 6
     daddi r19, r0, 0
     daddi r10, r0, 3
-    sd r18, (r14)
+    sd r18, 0(r14)
     daddi r14, r14, 8
 
 face_vertex_loop:
-    ld r15, (r16)
+    ld r15, 0(r16)
     dsll r15, r15, 4
     daddi r17, r0, vertices
     daddu r17, r17, r15
-    ld r8, (r17)
+    ld r8, 0(r17)
     ld r9, 8(r17)
-    sd r8, (r14)
+    sd r8, 0(r14)
     sd r9, 8(r14)
     daddi r16, r16, 8
     daddi r14, r14, 16
@@ -239,7 +246,7 @@ face_vertex_loop:
     daddi r19, r0, 0
     daddi r14, r14, 8
     beqz r12, face_vertex_check
-    sd r18, (r14)
+    sd r18, 0(r14)
     daddi r14, r14, 8
 
 face_vertex_check:
@@ -310,6 +317,6 @@ pz2:
     ddiv r8, r8, r11
     dsubu r6, r0, r8
     daddi r6, r6, 120
-    sd r9, (r4)
+    sd r9, 0(r4)
     sd r6, 8(r4)
     jr r31

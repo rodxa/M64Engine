@@ -10,18 +10,25 @@ computerScore: .word 0
 playerColor: .word 0xFF55CCFF
 computerColor: .word 0xFFFF6655
 ballColor: .word 0xFFFFFFFF
+controlsText: .asciiz "W/S MOVE PADDLE"
 
 .org 0x200
-scene: .space 392
+scene: .space 128
+computerRect: .space 128
+ballRect: .space 128
+helpCommand: .word 3, 0xFFFFFFFF, 8, 8, 6, 0
+.word 0
 
 .text
 main:
     lui r30, 1
+    daddi r1, r0, controlsText
+    sd r1, helpCommand+40(r0)
     j render
 
 game:
     daddi r1, r0, 10
-    sd r1, (r30)
+    sd r1, 0(r30)
     ld r2, 8(r30)
 
     daddi r3, r0, 119
@@ -183,7 +190,7 @@ render:
     ld r21, playerColor(r0)
     jal drawRect
 
-    daddi r16, r0, scene+128
+    daddi r16, r0, computerRect
     daddi r17, r0, 292
     ld r18, computerY(r0)
     daddi r19, r0, 8
@@ -191,7 +198,7 @@ render:
     ld r21, computerColor(r0)
     jal drawRect
 
-    daddi r16, r0, scene+256
+    daddi r16, r0, ballRect
     ld r17, ballX(r0)
     ld r18, ballY(r0)
     daddi r19, r0, 8
@@ -199,13 +206,13 @@ render:
     ld r21, ballColor(r0)
     jal drawRect
     daddi r1, r0, 11
-    sd r1, (r30)
+    sd r1, 0(r30)
     j game
 
 drawRect:
     daddu r22, r17, r19
     daddu r23, r18, r20
-    sd r15, (r16)
+    sd r15, 0(r16)
     sd r21, 8(r16)
     sd r17, 16(r16)
     sd r18, 24(r16)

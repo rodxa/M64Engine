@@ -919,16 +919,18 @@ class _CanvasPane extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    var triangles = <CanvasTriangle>[];
+    var commands = <CanvasCommand>[];
     String? error;
     try {
-      triangles = snapshot == null
+      commands = snapshot == null
           ? const []
-          : decodeCanvasTriangles(snapshot!.data);
+          : decodeCanvasCommands(snapshot!.data);
     } on FormatException catch (exception) {
-      triangles = const [];
+      commands = const [];
       error = exception.message;
     }
+    final triangleCount = commands.whereType<CanvasTriangle>().length;
+    final textCount = commands.whereType<CanvasText>().length;
 
     return ColoredBox(
       color: const Color(0xFF181818),
@@ -946,7 +948,8 @@ class _CanvasPane extends StatelessWidget {
                 const Spacer(),
                 Flexible(
                   child: Text(
-                    '${triangles.length} triangles · WASD · 320×240 · 0x200',
+                    '$triangleCount triangles · $textCount text · '
+                    'WASD · 320×240 · 0x200',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     textAlign: TextAlign.end,
@@ -964,7 +967,7 @@ class _CanvasPane extends StatelessWidget {
                     children: [
                       Positioned.fill(
                         child: CustomPaint(
-                          painter: _GraphicsCanvasPainter(triangles),
+                          painter: _GraphicsCanvasPainter(commands),
                         ),
                       ),
                       if (error != null)
@@ -978,10 +981,10 @@ class _CanvasPane extends StatelessWidget {
                             ),
                           ),
                         )
-                      else if (triangles.isEmpty)
+                      else if (commands.isEmpty)
                         const Center(
                           child: Text(
-                            'No triangles in the command buffer.',
+                            'No graphics in the command buffer.',
                             style: TextStyle(color: _muted, fontSize: 12),
                           ),
                         ),
@@ -995,9 +998,9 @@ class _CanvasPane extends StatelessWidget {
 }
 
 class _GraphicsCanvasPainter extends CustomPainter {
-  _GraphicsCanvasPainter(this.triangles);
+  _GraphicsCanvasPainter(this.commands);
 
-  final List<CanvasTriangle> triangles;
+  final List<CanvasCommand> commands;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -1014,22 +1017,38 @@ class _GraphicsCanvasPainter extends CustomPainter {
     final canvasBounds = Rect.fromLTWH(0, 0, canvasWidth, canvasHeight);
     canvas.clipRect(canvasBounds);
 
-    for (final triangle in triangles) {
-      final first = triangle.transformPoint(triangle.x1, triangle.y1);
-      final second = triangle.transformPoint(triangle.x2, triangle.y2);
-      final third = triangle.transformPoint(triangle.x3, triangle.y3);
-      final path = Path()
-        ..moveTo(first.x, first.y)
-        ..lineTo(second.x, second.y)
-        ..lineTo(third.x, third.y)
-        ..close();
-      canvas.drawPath(
-        path,
-        Paint()
-          ..color = Color(triangle.color)
-          ..style = PaintingStyle.fill
-          ..isAntiAlias = true,
-      );
+    for (final command in commands) {
+      if (command case CanvasText text) {
+        final textPainter = TextPainter(
+          text: TextSpan(
+            text: text.text,
+            style: TextStyle(
+              color: Color(text.color),
+              fontSize: text.fontSize.toDouble(),
+            ),
+          ),
+          textDirection: TextDirection.ltr,
+        )..layout(maxWidth: canvasWidth);
+        textPainter.paint(canvas, Offset(text.x.toDouble(), text.y.toDouble()));
+        continue;
+      }
+      if (command case CanvasTriangle triangle) {
+        final first = triangle.transformPoint(triangle.x1, triangle.y1);
+        final second = triangle.transformPoint(triangle.x2, triangle.y2);
+        final third = triangle.transformPoint(triangle.x3, triangle.y3);
+        final path = Path()
+          ..moveTo(first.x, first.y)
+          ..lineTo(second.x, second.y)
+          ..lineTo(third.x, third.y)
+          ..close();
+        canvas.drawPath(
+          path,
+          Paint()
+            ..color = Color(triangle.color)
+            ..style = PaintingStyle.fill
+            ..isAntiAlias = true,
+        );
+      }
     }
 
     canvas.drawRect(
@@ -1044,7 +1063,7 @@ class _GraphicsCanvasPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_GraphicsCanvasPainter oldDelegate) =>
-      oldDelegate.triangles != triangles;
+      oldDelegate.commands != commands;
 }
 
 class _PanelTabs extends StatelessWidget {

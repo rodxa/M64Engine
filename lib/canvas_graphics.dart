@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:math' as math;
 
 import 'simulator_snapshot.dart';
@@ -6,7 +7,11 @@ const canvasCommandBufferAddress = 0x200;
 const canvasWidth = 320.0;
 const canvasHeight = 240.0;
 
-class CanvasTriangle {
+sealed class CanvasCommand {
+  const CanvasCommand();
+}
+
+class CanvasTriangle extends CanvasCommand {
   const CanvasTriangle({
     required this.color,
     required this.x1,
@@ -48,6 +53,22 @@ class CanvasTriangle {
   }
 }
 
+class CanvasText extends CanvasCommand {
+  const CanvasText({
+    required this.color,
+    required this.x,
+    required this.y,
+    required this.fontSize,
+    required this.text,
+  });
+
+  final int color;
+  final int x;
+  final int y;
+  final int fontSize;
+  final String text;
+}
+
 class CanvasPoint {
   const CanvasPoint(this.x, this.y);
 
@@ -55,9 +76,9 @@ class CanvasPoint {
   final double y;
 }
 
-List<CanvasTriangle> decodeCanvasTriangles(List<SimulatorMemoryWord> memory) {
+List<CanvasCommand> decodeCanvasCommands(List<SimulatorMemoryWord> memory) {
   final wordsByAddress = {for (final word in memory) word.address: word.value};
-  final triangles = <CanvasTriangle>[];
+  final commands = <CanvasCommand>[];
   const bytesPerWord = 8;
   for (
     var address = canvasCommandBufferAddress;
@@ -65,34 +86,59 @@ List<CanvasTriangle> decodeCanvasTriangles(List<SimulatorMemoryWord> memory) {
   ) {
     final opcode = _readUnsignedWord(wordsByAddress[address]!, address);
     if (opcode == BigInt.zero) break;
-    if (opcode != BigInt.one && opcode != BigInt.from(2)) {
+    if (opcode != BigInt.one &&
+        opcode != BigInt.from(2) &&
+        opcode != BigInt.from(3)) {
       throw FormatException(
         'Unsupported canvas opcode $opcode at 0x${address.toRadixString(16)}.',
       );
     }
 
+    if (opcode == BigInt.from(3)) {
+      final color =
+          (_readFieldWord(wordsByAddress, address, 1) & BigInt.from(0xFFFFFFFF))
+              .toInt();
+      final x = _readField(wordsByAddress, address, 2);
+      final y = _readField(wordsByAddress, address, 3);
+      final fontSize = _readField(wordsByAddress, address, 4);
+      final textAddress = _readField(wordsByAddress, address, 5);
+      if (fontSize < 1 || fontSize > 128) {
+        throw FormatException(
+          'Invalid canvas text size $fontSize at 0x${address.toRadixString(16)}.',
+        );
+      }
+      if (textAddress < 0) {
+        throw FormatException(
+          'Invalid canvas text address $textAddress at '
+          '0x${address.toRadixString(16)}.',
+        );
+      }
+      commands.add(
+        CanvasText(
+          color: color,
+          x: x,
+          y: y,
+          fontSize: fontSize,
+          text: _readNullTerminatedUtf8(wordsByAddress, textAddress),
+        ),
+      );
+      address += bytesPerWord * 6;
+      continue;
+    }
+
     final isTransformed = opcode == BigInt.from(2);
     final wordsPerCommand = isTransformed ? 13 : 8;
     final fields = List<int>.generate(wordsPerCommand, (index) {
-      final fieldAddress = address + index * bytesPerWord;
-      final value = wordsByAddress[fieldAddress];
-      if (value == null) {
-        throw FormatException(
-          'Incomplete triangle command at 0x${address.toRadixString(16)}.',
-        );
-      }
-      final word = _readUnsignedWord(value, fieldAddress);
-      if (index == 1) {
-        return (word & BigInt.from(0xFFFFFFFF)).toInt();
-      }
       if (index == 0) return 0;
-      final signedValue = word.isNegative || word < (BigInt.one << 63)
-          ? word
-          : word - (BigInt.one << 64);
-      return signedValue.toInt();
+      if (index == 1) {
+        return (_readFieldWord(wordsByAddress, address, index) &
+                BigInt.from(0xFFFFFFFF))
+            .toInt();
+      }
+      return _readField(wordsByAddress, address, index);
     });
 
-    triangles.add(
+    commands.add(
       isTransformed
           ? CanvasTriangle(
               color: fields[1],
@@ -122,7 +168,81 @@ List<CanvasTriangle> decodeCanvasTriangles(List<SimulatorMemoryWord> memory) {
     address += bytesPerWord * wordsPerCommand;
   }
 
-  return List.unmodifiable(triangles);
+  return List.unmodifiable(commands);
+}
+
+List<CanvasTriangle> decodeCanvasTriangles(List<SimulatorMemoryWord> memory) {
+  return List.unmodifiable(
+    decodeCanvasCommands(memory).whereType<CanvasTriangle>(),
+  );
+}
+
+int _readField(Map<int, String> wordsByAddress, int commandAddress, int index) {
+  final word = _readFieldWord(wordsByAddress, commandAddress, index);
+  final signedValue = word < (BigInt.one << 63)
+      ? word
+      : word - (BigInt.one << 64);
+  return signedValue.toInt();
+}
+
+BigInt _readFieldWord(
+  Map<int, String> wordsByAddress,
+  int commandAddress,
+  int index,
+) {
+  const bytesPerWord = 8;
+  final fieldAddress = commandAddress + index * bytesPerWord;
+  final value = wordsByAddress[fieldAddress];
+  if (value == null) {
+    throw FormatException(
+      'Incomplete canvas command at 0x${commandAddress.toRadixString(16)}.',
+    );
+  }
+  return _readUnsignedWord(value, fieldAddress);
+}
+
+String _readNullTerminatedUtf8(
+  Map<int, String> wordsByAddress,
+  int stringAddress,
+) {
+  const bytesPerWord = 8;
+  final maxAddress = wordsByAddress.keys.reduce(math.max);
+  if (stringAddress >= maxAddress + bytesPerWord) {
+    throw FormatException(
+      'Canvas text address 0x${stringAddress.toRadixString(16)} is outside data memory.',
+    );
+  }
+
+  final bytes = <int>[];
+  for (
+    var address = stringAddress;
+    address < maxAddress + bytesPerWord;
+    address++
+  ) {
+    final wordAddress = address - address % bytesPerWord;
+    final value = wordsByAddress[wordAddress];
+    if (value == null) {
+      throw FormatException(
+        'Incomplete string at 0x${stringAddress.toRadixString(16)}.',
+      );
+    }
+    final word = _readUnsignedWord(value, wordAddress);
+    final byte = ((word >> ((address % bytesPerWord) * 8)) & BigInt.from(0xFF))
+        .toInt();
+    if (byte == 0) {
+      try {
+        return utf8.decode(bytes);
+      } on FormatException {
+        throw FormatException(
+          'Invalid UTF-8 string at 0x${stringAddress.toRadixString(16)}.',
+        );
+      }
+    }
+    bytes.add(byte);
+  }
+  throw FormatException(
+    'Unterminated string at 0x${stringAddress.toRadixString(16)}.',
+  );
 }
 
 BigInt _readUnsignedWord(String value, int address) {

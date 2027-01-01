@@ -21,11 +21,12 @@ order1: .word 0
 order2: .word 0
 
 .org 0xA0
-walkSpeed: .word 3
-turnSpeed: .word 175
+walkSpeed: .word 10
+turnSpeed: .word 500
+controlsText: .asciiz "W/S MOVE A/D STRAFE\nJ/L TURN I/K LOOK"
 
 .org 0x200
-scene: .space 1280
+scene: .space 1328
 .word 0
 
 .text
@@ -239,6 +240,18 @@ sortDone:
     ld r19, order2(r0)
     jal drawSelected
 
+    daddi r1, r0, 3
+    sd r1, 0(r25)
+    daddi r1, r0, -1
+    sd r1, 8(r25)
+    daddi r1, r0, 8
+    sd r1, 16(r25)
+    sd r1, 24(r25)
+    daddi r1, r0, 6
+    sd r1, 32(r25)
+    daddi r1, r0, controlsText
+    sd r1, 40(r25)
+    daddi r25, r25, 48
     sd r0, 0(r25)
     daddi r1, r0, 11
     sd r1, 0(r30)
