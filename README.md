@@ -108,6 +108,19 @@ back-to-front with a painter's algorithm before writing triangle commands to
 data memory at `0x200`. The near-isometric orthographic projection does not
 include perspective foreshortening or a per-pixel depth buffer.
 
+## First-person 3D example (Not Working for Release yet)
+
+Open [examples/first_person.s](./examples/first_person.s), run it, and focus
+the **Canvas**. Hold **W/S** to move forward/back and **A/D** to strafe. Hold
+**J/L** to turn left/right and **I/K** to look up/down. The scene has a flat
+ground plane and three perspective-projected cubes. It uses non-blocking input
+and a paced frame loop, so the view updates continuously while keys are held.
+The bundled simulator starts with 11-bit code and data memory to fit the
+20-triangle Canvas buffer beginning at `0x200`.
+Adjust `walkSpeed` in [first_person.s](./examples/first_person.s) for movement
+units per frame. `turnSpeed` is a fixed-point radian step in ten-thousandths:
+`175` is about 1 degree per frame, while `873` is about 5 degrees.
+
 Projects created in the app are stored in a `MyProjects` folder beside the
 application executable. You can also open assembly files from another location.
 

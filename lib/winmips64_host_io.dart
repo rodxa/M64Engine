@@ -8,6 +8,7 @@ import 'compile_result.dart';
 import 'simulator_snapshot.dart';
 
 const _executableAsset = 'assets/winmips64/WinMIPS64.exe';
+const _configurationAsset = 'assets/winmips64/winmips64.ini';
 const _winMipsChannel = MethodChannel('m64_engine/winmips64');
 
 Directory? _workingDirectory;
@@ -46,11 +47,19 @@ Future<CompilationResult> startWinMips64(String source) async {
 
   try {
     final executableData = await rootBundle.load(_executableAsset);
+    final configurationData = await rootBundle.load(_configurationAsset);
     final executable = File('${workingDirectory.path}\\WinMIPS64.exe');
     await executable.writeAsBytes(
       executableData.buffer.asUint8List(
         executableData.offsetInBytes,
         executableData.lengthInBytes,
+      ),
+      flush: true,
+    );
+    await File('${workingDirectory.path}\\winmips64.ini').writeAsBytes(
+      configurationData.buffer.asUint8List(
+        configurationData.offsetInBytes,
+        configurationData.lengthInBytes,
       ),
       flush: true,
     );

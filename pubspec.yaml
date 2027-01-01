@@ -72,6 +72,7 @@ flutter:
     - assets/edumips64/LICENSE.txt
     - assets/edumips64/NOTICE.txt
     - assets/winmips64/WinMIPS64.exe
+    - assets/winmips64/winmips64.ini
     - assets/winmips64/LICENSE.txt
     - assets/winmips64/NOTICE.txt
 
