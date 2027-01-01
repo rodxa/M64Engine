@@ -4,8 +4,8 @@ posX: .word 10
 posY: .word 10
 velocityX: .word 3
 velocityY: .word 2
-maxX: .word 180
-maxY: .word 205
+maxX: .word 200
+maxY: .word 210
 screensaverHelp: .asciiz "BOUNCING TEXT\nNO INPUT NEEDED"
 
 .org 0x200
